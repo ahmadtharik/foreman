@@ -64,3 +64,30 @@ Gaps the reviewers noted, none of them a ticket failure:
 - #25: a missing `foreman.config.json` crashes with a raw Node error, and a lock takeover is printed to the console but not to the log file.
 
 Findings carried forward (details in FAILURES.md): the planner allowed agents unrestricted curl; a test case used a Git Bash pid that would have started a real runner on Windows; a test case referred to a working copy an earlier case had already removed.
+
+## Spec 003: Clearer runner start-up messages (F4 final check)
+
+The first spec run by `npm run runner`. The plan was approved by hand. After that, the runner promoted, claimed, built, reviewed and merged the tickets itself. The human steps it still needed are listed below.
+
+| Measure | Value |
+|---|---|
+| Tickets planned | 2 (#37, #38), #38 depends on #37 |
+| Tickets done | 2 of 2, both merged by the runner (PRs #42, #43) at the commit the reviewer tested, after green CI |
+| Rounds per ticket | 1 (no review failures) |
+| Runner outcomes for #37 | 2 crashed runs, 2 blocked builds sent to Needs human, 1 review returned `environment`, then build, pass and merge |
+| Runner outcomes for #38 | promote, build, pass and merge, with no human action: 9 minutes from Ready to Done |
+| Code merged | +153 / -7 lines across PRs #42 and #43 |
+| Unit tests | 115 before, 129 after |
+| Files outside "Files likely touched" | 2 on #37 (named in a ticket comment by the runner), 0 on #38 |
+
+Human interventions on #37, each caused by a gap now logged in FAILURES.md:
+- Signed in to Claude Code again after the login reached its maximum lifetime.
+- Merged #41 (how to write GitHub API calls under the allow rule) and moved #37 from Needs human back to Ready.
+- Merged main into `foreman/ticket-37` so the retried build read the fixed skill, and moved #37 back to Ready a second time.
+- Added `Bash(node *)` and the review stage's `Write` to the local config, and restarted the runner, which had stopped while #37 sat in QA.
+
+F4 checks seen live:
+- Restart: the runner was started again after it had stopped. It took over the lock left by the dead process and carried on from the board: it reviewed #37 in QA within 3 seconds of starting.
+- Evidence check: both passes were accepted with one evidenced row per test case.
+- Merge safety: both merges passed the tested SHA and waited for green CI.
+- Not seen live: a stale claim being released, and a ticket paused by a usage limit and resumed. Both are covered only by unit tests (#23).
