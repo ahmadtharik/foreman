@@ -65,7 +65,7 @@ if (dryRun) {
 
 let lock: Lock;
 try {
-  lock = acquireLock("foreman.lock");
+  lock = acquireLock("foreman.lock", log);
 } catch (e) {
   console.error((e as Error).message);
   process.exit(1);

@@ -35,6 +35,29 @@ test("a lock left by a dead pid is taken over", () => {
   assert.equal(existsSync(p), false);
 });
 
+test("a dead-pid takeover is logged once as action lock, naming the pid", () => {
+  const p = lockPath();
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid!;
+  writeFileSync(p, String(dead));
+  const calls: [number | null, string, string][] = [];
+  const lock = acquireLock(p, (ticket, action, reason) => calls.push([ticket, action, reason]));
+  assert.equal(calls.length, 1);
+  const [ticket, action, reason] = calls[0]!;
+  assert.equal(ticket, null);
+  assert.equal(action, "lock");
+  assert.match(reason, new RegExp(`pid ${dead}\\b`));
+  assert.equal(readFileSync(p, "utf8"), String(process.pid));
+  lock.release();
+});
+
+test("a live lock is refused without logging", () => {
+  const p = lockPath();
+  writeFileSync(p, String(process.pid));
+  const calls: string[] = [];
+  assert.throws(() => acquireLock(p, (_t, action) => calls.push(action)), { message: /^Another runner is already running/ });
+  assert.equal(calls.length, 0);
+});
+
 test("a lock file without a pid is taken over", () => {
   const p = lockPath();
   writeFileSync(p, "");
