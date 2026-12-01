@@ -73,7 +73,7 @@ The first spec run by `npm run runner`. The plan was approved by hand. After tha
 |---|---|
 | Tickets planned | 2 (#37, #38), #38 depends on #37 |
 | Tickets done | 2 of 2, both merged by the runner (PRs #42, #43) at the commit the reviewer tested, after green CI |
-| Rounds per ticket | 1 (no review failures) |
+| Rounds per ticket | 1 review round each (no review failures) |
 | Runner outcomes for #37 | 2 crashed runs, 2 blocked builds sent to Needs human, 1 review returned `environment`, then build, pass and merge |
 | Runner outcomes for #38 | promote, build, pass and merge, with no human action: 9 minutes from Ready to Done |
 | Code merged | +153 / -7 lines across PRs #42 and #43 |
@@ -88,6 +88,6 @@ Human interventions on #37, each caused by a gap now logged in FAILURES.md:
 
 F4 checks seen live:
 - Restart: the runner was started again after it had stopped. It took over the lock left by the dead process and carried on from the board: it reviewed #37 in QA within 3 seconds of starting.
-- Evidence check: both passes were accepted with one evidenced row per test case.
+- Evidence check: both passes were accepted. The reviewers' reports on #37 and #38 have one row per test case, each with its output.
 - Merge safety: both merges passed the tested SHA and waited for green CI.
 - Not seen live: a stale claim being released, and a ticket paused by a usage limit and resumed. Both are covered only by unit tests (#23).
