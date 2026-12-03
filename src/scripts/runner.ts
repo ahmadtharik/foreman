@@ -78,7 +78,12 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-log(null, "start", `runner ${deps.runnerId} on ${settings.targetRepo}, every ${settings.pollIntervalSec}s`);
+log(
+  null,
+  "start",
+  `runner ${deps.runnerId} on ${settings.targetRepo}, every ${settings.pollIntervalSec}s, target ${path.resolve(settings.targetPath)}; ` +
+    `build tools: ${settings.allowedTools.build.join(", ")}; review tools: ${settings.allowedTools.review.join(", ")}`,
+);
 for (;;) {
   try {
     await runCycle(deps);

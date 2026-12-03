@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DEFAULTS } from "../src/config.ts";
@@ -72,4 +72,45 @@ test("the token message comes before the config check", () => {
 test("both stages may call the GitHub REST API with curl, listed last", () => {
   assert.equal(DEFAULTS.allowedTools.build.at(-1), "Bash(curl https://api.github.com/*)");
   assert.equal(DEFAULTS.allowedTools.review.at(-1), "Bash(curl https://api.github.com/*)");
+});
+
+const defaultBuild = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git *)", "Bash(npm *)", "Bash(npx *)", "Bash(node *)", "Bash(curl https://api.github.com/*)"];
+const defaultReview = ["Read", "Glob", "Grep", "Write", "Bash(git *)", "Bash(npm *)", "Bash(npx playwright *)", "Bash(node *)", "Bash(curl https://api.github.com/*)"];
+
+test("default tool lists let both stages run node and review write files", () => {
+  assert.deepEqual(DEFAULTS.allowedTools, { build: defaultBuild, review: defaultReview });
+});
+
+// Starts the real runner loop for a few seconds and returns its log text.
+// The bogus token means no ticket is read and no agent starts.
+function startLog(extra: object) {
+  const dir = mkdtempSync(path.join(tmpdir(), "foreman-004-"));
+  const config = { targetRepo: "foreman-test/none", targetPath: dir, testStartCommand: "none", pollIntervalSec: 600, ...extra };
+  writeFileSync(path.join(dir, "foreman.config.json"), JSON.stringify(config));
+  spawnSync(process.execPath, [path.resolve("src/scripts/runner.ts")], {
+    cwd: dir,
+    encoding: "utf8",
+    timeout: 10000,
+    env: { ...process.env, FOREMAN_GITHUB_TOKEN: "bogus-token-004" },
+  });
+  const logs = path.join(dir, "logs");
+  const text = readdirSync(logs).map((f) => readFileSync(path.join(logs, f), "utf8")).join("");
+  return { dir, text, starts: text.split("\n").filter((l) => / - start: /.test(l)) };
+}
+
+const toolsPart = (line: string) => line.slice(line.indexOf("; build tools: "));
+
+test("the start line names the target path and the default tool lists, without the token", () => {
+  const { dir, text, starts } = startLog({});
+  assert.equal(starts.length, 1);
+  const line = starts[0]!;
+  assert.ok(line.includes(`, target ${path.resolve(dir)}; `));
+  assert.equal(toolsPart(line),`; build tools: ${defaultBuild.join(", ")}; review tools: ${defaultReview.join(", ")}`);
+  assert.ok(!text.includes("bogus-token-004"));
+});
+
+test("a config's own tool lists replace the defaults whole and show in the start line", () => {
+  const { starts } = startLog({ allowedTools: { build: ["Read", "Bash(git *)"], review: ["Grep"] } });
+  assert.equal(starts.length, 1);
+  assert.equal(toolsPart(starts[0]!), "; build tools: Read, Bash(git *); review tools: Grep");
 });

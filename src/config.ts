@@ -75,8 +75,8 @@ export const DEFAULTS: Omit<Settings, "targetRepo" | "targetPath" | "board" | "t
   maxDiffLines: 600,
   agentTimeoutMin: 45,
   allowedTools: {
-    build: ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git *)", "Bash(npm *)", "Bash(npx *)", "Bash(curl https://api.github.com/*)"],
-    review: ["Read", "Glob", "Grep", "Bash(git *)", "Bash(npm *)", "Bash(npx playwright *)", "Bash(curl https://api.github.com/*)"],
+    build: ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git *)", "Bash(npm *)", "Bash(npx *)", "Bash(node *)", "Bash(curl https://api.github.com/*)"],
+    review: ["Read", "Glob", "Grep", "Write", "Bash(git *)", "Bash(npm *)", "Bash(npx playwright *)", "Bash(node *)", "Bash(curl https://api.github.com/*)"],
   },
   stages: DEFAULT_STAGES,
 };
