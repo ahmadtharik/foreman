@@ -5,7 +5,7 @@ import type { Settings, StageConfig } from "../config.ts";
 import type { Pulls } from "../github/pulls.ts";
 import type { StageName, Status, Ticket } from "../types.ts";
 import { checkEvidence } from "./evidence.ts";
-import type { Worktrees } from "./worktree.ts";
+import { MergeConflictError, type Worktrees } from "./worktree.ts";
 
 /** One line per action: the ticket (or null), the action, and why. */
 export type CycleLog = (ticket: number | null, action: string, reason: string) => void;
@@ -162,6 +162,12 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
         await attempt(log, n, "remove worktree", wt.path, () => deps.worktrees.remove(wt.path));
       }
     } catch (e) {
+      if (e instanceof MergeConflictError) {
+        const reason = "merge conflict with main";
+        await board.move(n, "Needs human", reason);
+        log(n, "move Needs human", `${reason}: ${e.message}`);
+        return;
+      }
       outcome = { kind: "crashed", error: (e as Error).message, transcript: "" };
     }
     await applyOutcome(deps, stage, ticket, outcome, headSha);

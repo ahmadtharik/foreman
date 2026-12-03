@@ -11,6 +11,14 @@ export interface GitResult {
 /** Runs git with `args` in `cwd`. Resolves even when git exits non-zero. */
 export type GitRunner = (args: string[], cwd: string) => Promise<GitResult>;
 
+/** Merging origin/main into a reused ticket branch hit a conflict. */
+export class MergeConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MergeConflictError";
+  }
+}
+
 export interface PreparedWorktree {
   path: string;
   branch: string;
@@ -53,6 +61,7 @@ export class GitWorktrees implements Worktrees {
     if (stage === "build") {
       const start = remoteExists ? `origin/${branch}` : "origin/main";
       await this.run(["worktree", "add", "-B", branch, wtPath, start], this.repoPath);
+      if (remoteExists) await this.mergeMain(branch, wtPath);
     } else {
       if (!remoteExists) throw new Error(`no branch origin/${branch} to review`);
       await this.run(["worktree", "add", "--detach", wtPath, `origin/${branch}`], this.repoPath);
@@ -64,6 +73,24 @@ export class GitWorktrees implements Worktrees {
 
   async remove(wtPath: string): Promise<void> {
     await this.run(["worktree", "remove", "--force", wtPath], this.repoPath);
+  }
+
+  /**
+   * Merges origin/main into a reused branch so the agent reads current code.
+   * On failure: aborts the merge, removes the worktree, and throws
+   * MergeConflictError for a conflict or a plain Error otherwise.
+   */
+  private async mergeMain(branch: string, wtPath: string): Promise<void> {
+    const args = ["merge", "--no-edit", "origin/main"];
+    const r = await this.git(args, wtPath);
+    if (r.code === 0) return;
+    // The abort fails when no merge started; the worktree goes either way.
+    await this.git(["merge", "--abort"], wtPath);
+    await this.run(["worktree", "remove", "--force", wtPath], this.repoPath);
+    if (r.stdout.includes("CONFLICT")) {
+      throw new MergeConflictError(`merge conflict with main on ${branch}`);
+    }
+    throw new Error(`git ${args.join(" ")} failed (exit ${r.code}): ${r.stderr.trim()}`);
   }
 
   private async refExists(ref: string): Promise<boolean> {

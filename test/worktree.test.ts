@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { GitWorktrees, type GitResult } from "../src/runner/worktree.ts";
+import { GitWorktrees, MergeConflictError, type GitResult } from "../src/runner/worktree.ts";
 
 const REPO = "/repo";
 const ROOT = "/runs";
@@ -52,12 +52,46 @@ test("build with no remote branch starts a new branch at origin/main", async () 
   );
 });
 
-test("build with a remote branch continues it at its remote tip", async () => {
+test("build with a remote branch continues it at its remote tip and merges origin/main", async () => {
   const { git, calls } = fakeGit((args) => (isHead(args) ? { stdout: "def456\n" } : {}));
   const r = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(4, "build");
 
   assert.equal(r.headSha, "def456");
   assert.deepEqual(calls[3]!.args, ["worktree", "add", "-B", "foreman/ticket-4", r.path, "origin/foreman/ticket-4"]);
+  assert.deepEqual(calls[4], { args: ["merge", "--no-edit", "origin/main"], cwd: r.path });
+  assert.deepEqual(calls[5], { args: ["rev-parse", "HEAD"], cwd: r.path });
+});
+
+const isMerge = (args: string[]) => args[0] === "merge" && args[1] === "--no-edit";
+
+test("a merge conflict aborts, removes the worktree and rejects with MergeConflictError", async () => {
+  const { git, calls } = fakeGit((args) =>
+    isMerge(args) ? { code: 1, stdout: "CONFLICT (content): Merge conflict in a.txt\n" } : {},
+  );
+  const err = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(6, "build").catch((e) => e);
+
+  assert.ok(err instanceof MergeConflictError);
+  assert.equal(err.message, "merge conflict with main on foreman/ticket-6");
+  const wtPath = calls[3]!.args[4]!;
+  assert.deepEqual(calls.slice(4), [
+    { args: ["merge", "--no-edit", "origin/main"], cwd: wtPath },
+    { args: ["merge", "--abort"], cwd: wtPath },
+    { args: ["worktree", "remove", "--force", wtPath], cwd: REPO },
+  ]);
+});
+
+test("a merge failure without a conflict rejects with a plain Error after cleanup", async () => {
+  const { git, calls } = fakeGit((args) => {
+    if (isMerge(args)) return { code: 128, stderr: "fatal: unable to auto-detect email address\n" };
+    if (args.join(" ") === "merge --abort") return { code: 128, stderr: "fatal: There is no merge to abort\n" };
+    return {};
+  });
+  const err = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(6, "build").catch((e) => e);
+
+  assert.ok(err instanceof Error);
+  assert.ok(!(err instanceof MergeConflictError));
+  assert.match(err.message, /git merge --no-edit origin\/main failed \(exit 128\): fatal: unable to auto-detect email/);
+  assert.deepEqual(calls.at(-1)!.args.slice(0, 3), ["worktree", "remove", "--force"]);
 });
 
 test("review gets a detached worktree at the remote branch", async () => {

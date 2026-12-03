@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { AgentRunOutcome } from "../src/agent/types.ts";
 import { DEFAULTS, type Settings } from "../src/config.ts";
 import { runCycle } from "../src/runner/cycle.ts";
+import { MergeConflictError } from "../src/runner/worktree.ts";
 import type { ResultKind, StageName, Ticket } from "../src/types.ts";
 import { FakeAgent, FakeBoard, FakePulls, FakeWorktrees, fakeTicket } from "./fakes.ts";
 
@@ -219,6 +220,34 @@ test("7b: a thrown error from the agent or worktree counts as a failed run", asy
   await cycle();
   assert.equal(board.callsFor(15, "recordRunFailed").length, 1);
   assert.equal(board.tickets.get(15)!.claim, undefined);
+});
+
+test("7c: a merge conflict from prepare moves the ticket to Needs human with no failed run", async () => {
+  const { board, build, worktrees, logs, cycle } = setup([fakeTicket({ number: 16, status: "In progress", round: 2, failedRuns: 1 })]);
+  worktrees.prepare = async () => {
+    throw new MergeConflictError("merge conflict with main on foreman/ticket-16");
+  };
+  await cycle();
+  assert.equal(status(board, 16), "Needs human");
+  assert.equal(lastMoveReason(board, 16), "merge conflict with main");
+  assert.equal(board.callsFor(16, "recordRunFailed").length, 0);
+  assert.equal(build.runs.length, 0);
+  assert.equal(board.tickets.get(16)!.claim, undefined);
+  assert.ok(logs.some((l) => l.startsWith("#16 move Needs human: merge conflict with main")));
+});
+
+test("7d: any other prepare error is a failed run and leaves the status alone", async () => {
+  const { board, build, worktrees, cycle } = setup([fakeTicket({ number: 17, status: "In progress", failedRuns: 1 })]);
+  worktrees.prepare = async () => {
+    throw new Error("git fetch origin failed (exit 128): could not read from remote");
+  };
+  await cycle();
+  assert.equal(status(board, 17), "In progress");
+  assert.equal(board.callsFor(17, "move").length, 0);
+  assert.equal(board.callsFor(17, "recordRunFailed").length, 1);
+  assert.equal(board.tickets.get(17)!.failedRuns, 2);
+  assert.equal(build.runs.length, 0);
+  assert.equal(board.tickets.get(17)!.claim, undefined);
 });
 
 test("8: a claim left by a killed runner is released once stale and picked again in the same cycle", async () => {
