@@ -29,6 +29,7 @@ interface Issue {
   body: string | null;
   labels: (string | { name?: string })[];
   pull_request?: unknown;
+  state?: string;
 }
 
 interface Comment {
@@ -184,10 +185,23 @@ export class GitHubBoard implements BoardAdapter {
     await this.#postComment(number, formatRelease(reason));
   }
 
-  /** Removes every status label present (so it also recovers a ticket with none or two), keeps other labels. */
+  async #getIssue(issueUrl: string): Promise<Issue> {
+    return (await (await this.#request(issueUrl)).json()) as Issue;
+  }
+
+  /** Closes as completed unless the fetched issue is already closed. */
+  async #closeIssue(issueUrl: string, issue: Issue): Promise<void> {
+    if (issue.state === "closed") return;
+    await this.#request(issueUrl, "PATCH", { state: "closed", state_reason: "completed" });
+  }
+
+  /**
+   * Removes every status label present (so it also recovers a ticket with none or two), keeps other labels.
+   * A move to Done also closes the issue as completed.
+   */
   async move(number: number, to: Status, reason: string): Promise<void> {
     const issueUrl = `${API}/repos/${this.repo}/issues/${number}`;
-    const issue = (await (await this.#request(issueUrl)).json()) as Issue;
+    const issue = await this.#getIssue(issueUrl);
     const labels = labelNames(issue);
     const from = statusFromLabels(labels) ?? null;
     const statusNames = new Set(Object.values(STATUS_LABELS).map((l) => l.name));
@@ -196,6 +210,12 @@ export class GitHubBoard implements BoardAdapter {
     }
     await this.#request(`${issueUrl}/labels`, "POST", { labels: [STATUS_LABELS[to].name] });
     await this.#postComment(number, formatMove(from, to, reason));
+    if (to === "Done") await this.#closeIssue(issueUrl, issue);
+  }
+
+  async close(number: number): Promise<void> {
+    const issueUrl = `${API}/repos/${this.repo}/issues/${number}`;
+    await this.#closeIssue(issueUrl, await this.#getIssue(issueUrl));
   }
 
   async setRound(number: number, round: number): Promise<void> {

@@ -299,6 +299,52 @@ test("move with no status label deletes nothing and records from as null", async
   assert.deepEqual(parseComment(w[1]!.body.body), { kind: "move", from: null, to: "Backlog", reason: "first status" });
 });
 
+const closeRoutes = (state: "open" | "closed"): Record<string, Route> => ({
+  [`${WAPI}/issues/6`]: { body: { ...issue({ number: 6, labels: ["status: qa"] }), state } },
+  [`DELETE ${WAPI}/issues/6/labels/status%3A%20qa`]: { body: [] },
+  [`POST ${WAPI}/issues/6/labels`]: { body: [] },
+  [`POST ${WAPI}/issues/6/comments`]: { status: 201, body: {} },
+  [`PATCH ${WAPI}/issues/6`]: { body: {} },
+});
+
+test("move to Done closes an open issue as completed with one PATCH, after the labels and comment", async () => {
+  const { fn, calls } = fakeFetch(closeRoutes("open"));
+  await wboard(fn).move(6, "Done", "merged");
+  const w = writes(calls);
+  assert.deepEqual(
+    w.map((c) => c.method),
+    ["DELETE", "POST", "POST", "PATCH"],
+  );
+  assert.equal(w[3]!.url, `${WAPI}/issues/6`);
+  assert.deepEqual(w[3]!.body, { state: "closed", state_reason: "completed" });
+});
+
+test("close sends one PATCH for an open issue", async () => {
+  const { fn, calls } = fakeFetch(closeRoutes("open"));
+  await wboard(fn).close(6);
+  assert.deepEqual(
+    writes(calls).map((c) => [c.method, c.url, c.body]),
+    [["PATCH", `${WAPI}/issues/6`, { state: "closed", state_reason: "completed" }]],
+  );
+});
+
+test("on an issue already closed, move to Done and close send no PATCH; the labels are still set", async () => {
+  const { fn, calls } = fakeFetch(closeRoutes("closed"));
+  const b = wboard(fn);
+  await b.move(6, "Done", "merged");
+  await b.close(6);
+  assert.equal(calls.filter((c) => c.method === "PATCH").length, 0);
+  const add = calls.filter((c) => c.method === "POST" && c.url === `${WAPI}/issues/6/labels`);
+  assert.deepEqual(add.map((c) => c.body), [{ labels: ["status: done"] }]);
+});
+
+test("a move to any status other than Done sends no PATCH", async () => {
+  const { fn, calls } = fakeFetch(closeRoutes("open"));
+  const b = wboard(fn);
+  for (const to of ["Backlog", "Ready", "In progress", "QA", "Needs human", "Paused"] as const) await b.move(6, to, "x");
+  assert.equal(calls.filter((c) => c.method === "PATCH").length, 0);
+});
+
 test("setRound posts a round comment that get reads back", async () => {
   const routes: Record<string, Route> = {
     [`${WAPI}/issues/3`]: { body: issue({ number: 3, labels: ["status: in progress"] }) },
