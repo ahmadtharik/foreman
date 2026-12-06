@@ -29,7 +29,7 @@ export interface CycleDeps {
 export const MAX_FAILED_RUNS = 3;
 
 /**
- * One pass of the runner: resume Paused tickets, promote Backlog tickets,
+ * One pass of the runner: close Done tickets left open, resume Paused tickets, promote Backlog tickets,
  * release stale claims, merge passed tickets, then pick and run at most one
  * ticket per stage.
  */
@@ -63,6 +63,13 @@ export async function runCycle(deps: CycleDeps): Promise<void> {
     }
     return true;
   };
+
+  // 0. Close Done tickets whose issue is still open (a close that failed earlier).
+  for (const t of tickets.filter((t) => t.status === "Done")) {
+    const reason = "Done but the issue is still open";
+    if (dryRun) log(t.number, "would close", reason);
+    else await attempt(log, t.number, "close", reason, () => board.close(t.number));
+  }
 
   // 1. Resume Paused tickets.
   for (const t of tickets.filter((t) => t.status === "Paused")) {
@@ -359,6 +366,7 @@ function scrubbedBoard(board: BoardAdapter, scrub: (s: string) => string): Board
     claim: (n, stage, by) => board.claim(n, stage, scrub(by)),
     release: (n, reason) => board.release(n, scrub(reason)),
     move: (n, to, reason) => board.move(n, to, scrub(reason)),
+    close: (n) => board.close(n),
     setRound: (n, round) => board.setRound(n, round),
     comment: (n, body) => board.comment(n, scrub(body)),
     recordRunFailed: (n, reason) => board.recordRunFailed(n, scrub(reason)),

@@ -18,6 +18,8 @@ export interface BoardAdapter {
 
   /** Only the runner calls this. */
   move(number: number, to: Status, reason: string): Promise<void>;
+  /** Close the issue as completed; an issue already closed is left alone. */
+  close(number: number): Promise<void>;
   setRound(number: number, round: number): Promise<void>;
   comment(number: number, body: string): Promise<void>;
   /** Record a run that produced no valid result (one comment). */

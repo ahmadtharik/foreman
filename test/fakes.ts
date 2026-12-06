@@ -73,13 +73,17 @@ export interface BoardCall {
   args: unknown[];
 }
 
-const WRITES = new Set(["create", "claim", "release", "move", "setRound", "comment", "recordRunFailed", "recordPassed"]);
+const WRITES = new Set(["create", "claim", "release", "move", "close", "setRound", "comment", "recordRunFailed", "recordPassed"]);
 
 /** In-memory board with the same state rules as the GitHub board. */
 export class FakeBoard implements BoardAdapter {
   readonly tickets = new Map<number, Ticket>();
   /** Tickets not in the open list (e.g. closed), readable with `get`. */
   readonly closed = new Map<number, Ticket>();
+  /** Issues closed with `close`; `list` leaves them out. */
+  readonly closedNumbers = new Set<number>();
+  /** When set, `close` rejects with it. */
+  closeError?: Error;
   readonly calls: BoardCall[] = [];
   /** Every text written to the board. */
   readonly texts: string[] = [];
@@ -138,6 +142,7 @@ export class FakeBoard implements BoardAdapter {
   async list(filter?: { statuses?: Status[] }): Promise<Ticket[]> {
     this.calls.push({ method: "list", number: 0, args: [filter] });
     return [...this.tickets.values()]
+      .filter((t) => !this.closedNumbers.has(t.number))
       .filter((t) => !filter?.statuses || filter.statuses.includes(t.status))
       .map((t) => structuredClone(t));
   }
@@ -170,6 +175,14 @@ export class FakeBoard implements BoardAdapter {
     delete t.passedSha;
     if (to === "Paused") t.pausedFrom = from;
     else delete t.pausedFrom;
+    if (to === "Done") await this.close(number);
+  }
+
+  /** Recorded as a write; rejects with `closeError` when set. */
+  async close(number: number): Promise<void> {
+    this.#record("close", number);
+    if (this.closeError) throw this.closeError;
+    this.closedNumbers.add(number);
   }
 
   async setRound(number: number, round: number): Promise<void> {

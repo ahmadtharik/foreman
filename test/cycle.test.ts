@@ -440,3 +440,56 @@ test("24.9: a new runner carries a recorded pass on to the merge from the board 
   assert.equal(status(board, 26), "Done");
   assert.equal(build.runs.length + review.runs.length, 0);
 });
+
+// Ticket #48: Done closes the issue, and a failed close is retried.
+
+test("48.1: a runner squash merge ends Done with the issue closed", async () => {
+  const { board, pulls, cycle } = setup([fakeTicket({ number: 27, status: "QA", passedSha: "abc" })]);
+  pulls.open(27, 37);
+  pulls.ci.set("abc", "green");
+  await cycle();
+  assert.deepEqual(pulls.merges, [[37, "abc"]]);
+  assert.equal(status(board, 27), "Done");
+  assert.equal(board.callsFor(27, "close").length, 1);
+  assert.ok(board.closedNumbers.has(27));
+});
+
+test("48.2: a human merge in supervised mode ends Done with the issue closed", async () => {
+  const { board, pulls, cycle } = setup([fakeTicket({ number: 28, status: "QA", passedSha: "abc" })], {
+    settings: { ...settings, autonomy: "supervised" },
+  });
+  pulls.open(28, 38).state = "merged";
+  await cycle();
+  assert.equal(pulls.merges.length, 0);
+  assert.equal(status(board, 28), "Done");
+  assert.equal(board.callsFor(28, "close").length, 1);
+  assert.ok(board.closedNumbers.has(28));
+});
+
+test("48.3: a failed close is logged and the next cycle closes the issue without merging again", async () => {
+  const { board, pulls, logs, cycle } = setup([fakeTicket({ number: 29, status: "QA", passedSha: "abc" })]);
+  pulls.open(29, 39);
+  pulls.ci.set("abc", "green");
+  board.closeError = new Error("502 Bad Gateway");
+  await cycle();
+  assert.equal(status(board, 29), "Done");
+  assert.ok(!board.closedNumbers.has(29));
+  assert.ok(logs.includes("#29 move Done failed: 502 Bad Gateway"), logs.join("\n"));
+  delete board.closeError;
+  await cycle();
+  assert.ok(board.closedNumbers.has(29));
+  assert.equal(board.callsFor(29, "close").length, 2);
+  assert.equal(pulls.merges.length, 1);
+  assert.ok(logs.some((l) => l.startsWith("#29 close: ")), logs.join("\n"));
+  await cycle();
+  assert.equal(board.callsFor(29, "close").length, 2, "a closed issue is not listed again");
+});
+
+test("48.4: dry run logs would close for an open Done ticket and writes nothing", async () => {
+  const { board, logs, cycle } = setup([fakeTicket({ number: 30, status: "Done" }), fakeTicket({ number: 31, status: "QA" })]);
+  await cycle({ dryRun: true });
+  assert.equal(board.writes.length, 0);
+  assert.equal(board.closedNumbers.size, 0);
+  assert.equal(logs.filter((l) => l.startsWith("#30 would close")).length, 1, logs.join("\n"));
+  assert.ok(!logs.some((l) => l.startsWith("#31 would close")));
+});
