@@ -91,3 +91,31 @@ F4 checks seen live:
 - Evidence check: both passes were accepted. The reviewers' reports on #37 and #38 have one row per test case, each with its output.
 - Merge safety: both merges passed the tested SHA and waited for green CI.
 - Not seen live: a stale claim being released, and a ticket paused by a usage limit and resumed. Both are covered only by unit tests (#23).
+
+## Spec 004: Runner gaps from the first live run
+
+Run by `npm run runner` after the plan was approved by hand (PR #50). It fixes the gaps spec 003 found, so it was built by a runner that still had them. The run was split over two sessions: it was stopped on 2026-12-03 when the 5-hour plan limit was reached, and restarted on 2026-12-06.
+
+| Measure | Value |
+|---|---|
+| Tickets planned | 4 (#46 to #49), in a chain: #47 after #46, #48 after #47, #49 after #48 |
+| Tickets done | 4 of 4, all merged by the runner (PRs #51, #52, #53, #55) at the commit the reviewer tested, after green CI |
+| Rounds per ticket | 1 review round each (no review failures) |
+| Runner outcomes | #46: build, pass, merge, with no human action, 14 minutes from Ready to Done. #47: build blocked at `git push`, Needs human, then pass and merge. #48: 1 crashed run at the 5-hour limit, then build, pass and merge after the restart. #49: 1 false pause, 2 passes rejected for no posted report, then pass and merge, 27 minutes from Ready to Done |
+| Code merged | +456 / -23 lines across the 4 PRs |
+| Unit tests | 129 before, 153 after (4 of them from #56) |
+
+Human interventions, each caused by a gap now logged in FAILURES.md:
+- #47: Ahmad signed in to Git Credential Manager again. The builder's saved commit was pushed by hand and #47 moved back to Ready; the next build only opened the PR.
+- The runner was stopped at the 5-hour limit and started again 3 days later.
+- Pushes still failed without a prompt, because Git Credential Manager held two GitHub accounts. The account name was set in this repo's git config.
+- #49: the runner was stopped twice to fix the false usage-limit pause (#56) and the review skill's report step (#57). main was merged into `foreman/ticket-49` by hand so the last review used the fixed skill.
+
+Spec 004 fixes seen live once merged:
+- Start line (#46): every restart logged the target path and both tool lists.
+- Done closes the issue (#48): on its first cycle, the restarted runner closed #46, #47 and #48, which were Done but open. It closed #49 when it moved to Done.
+- Merge main into a reused branch (#47) and the login check (#49): covered by unit tests and the review test cases. They run live in spec 005.
+
+F4 checks seen live:
+- Resume: #49 went from Paused back to QA on the next cycle. The pause itself was a false one (fixed in #56). The real 5-hour limit on #48 was counted as a crash, not a pause (also fixed in #56). A real pause is still not seen live.
+- Not seen live: a stale claim being released. Planned for the spec 005 run.
