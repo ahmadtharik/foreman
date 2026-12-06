@@ -100,7 +100,7 @@ Run by `npm run runner` after the plan was approved by hand (PR #50). It fixes t
 |---|---|
 | Tickets planned | 4 (#46 to #49), in a chain: #47 after #46, #48 after #47, #49 after #48 |
 | Tickets done | 4 of 4, all merged by the runner (PRs #51, #52, #53, #55) at the commit the reviewer tested, after green CI |
-| Rounds per ticket | 1 review round each (no review failures) |
+| Rounds per ticket | 1 review round each, no review returned fail. #49's review ran 4 times: 1 false pause and 2 passes rejected (see below) |
 | Runner outcomes | #46: build, pass, merge, with no human action, 14 minutes from Ready to Done. #47: build blocked at `git push`, Needs human, then pass and merge. #48: 1 crashed run at the 5-hour limit, then build, pass and merge after the restart. #49: 1 false pause, 2 passes rejected for no posted report, then pass and merge, 27 minutes from Ready to Done |
 | Code merged | +456 / -23 lines across the 4 PRs |
 | Unit tests | 129 before, 153 after (4 of them from #56) |
