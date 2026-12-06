@@ -59,7 +59,7 @@ export function toOutcome(code: number | null, stdout: string, stderr: string): 
   // A plan limit ends the run with a non-zero exit and a message such as
   // "You've hit your 5-hour limit" (seen live on 2026-12-03). Only a failed run is checked:
   // an agent's normal final message may mention limits.
-  if (code !== 0 && /hit your .*limit|usage limit|rate limit|limit reached/i.test(text + stderr)) {
+  if (code !== 0 && !text.includes("FOREMAN-RESULT") && /hit your .*limit|usage limit|rate limit|limit reached/i.test(text + stderr)) {
     return { kind: "usage-limit", transcript };
   }
   if (code !== 0 && !text.includes("FOREMAN-RESULT")) {
