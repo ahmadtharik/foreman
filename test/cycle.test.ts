@@ -212,6 +212,27 @@ test("7: crashes record failed runs; the third moves to Needs human; a wrong-num
   assert.equal(status(board, 14), "In progress");
 });
 
+test("7e: a login outcome records no failed run, moves nothing past In progress and releases the claim", async () => {
+  const login: AgentRunOutcome = { kind: "login", error: "exit 1: Not logged in", transcript: "" };
+  const build = new FakeAgent(login, login, login);
+  const { board, logs, cycle } = setup([fakeTicket({ number: 18, status: "Ready" })], { build });
+  await cycle();
+  assert.equal(status(board, 18), "In progress");
+  assert.deepEqual(board.callsFor(18, "move").map((c) => c.args[0]), ["In progress"]);
+  assert.equal(board.callsFor(18, "recordRunFailed").length, 0);
+  assert.equal(board.tickets.get(18)!.claim, undefined);
+  assert.ok(logs.includes("#18 agent login: sign in again with claude auth login"));
+
+  // Even with 2 failed runs already, login outcomes never reach Needs human.
+  board.tickets.get(18)!.failedRuns = 2;
+  await cycle();
+  await cycle();
+  assert.equal(build.runs.length, 3);
+  assert.equal(status(board, 18), "In progress");
+  assert.equal(board.tickets.get(18)!.failedRuns, 2);
+  assert.equal(board.callsFor(18, "recordRunFailed").length, 0);
+});
+
 test("7b: a thrown error from the agent or worktree counts as a failed run", async () => {
   const build = new FakeAgent(() => {
     throw new Error("spawn failed");

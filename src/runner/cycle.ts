@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentRunOutcome } from "../agent/types.ts";
+import { LOGIN_FIX, type AgentAdapter, type AgentRunOutcome } from "../agent/types.ts";
 import { parseComment } from "../board/comments.ts";
 import type { BoardAdapter } from "../board/types.ts";
 import type { Settings, StageConfig } from "../config.ts";
@@ -238,6 +238,11 @@ async function applyOutcome(
   if (outcome.kind === "usage-limit") {
     await board.move(n, "Paused", "usage limit reached");
     log(n, "pause", "usage limit reached");
+    return;
+  }
+  if (outcome.kind === "login") {
+    // Not the ticket's fault: count no failed run and move nothing until someone signs in.
+    log(n, "agent login", LOGIN_FIX);
     return;
   }
   if (outcome.kind !== "result") {

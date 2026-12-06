@@ -8,12 +8,17 @@ export interface AgentRunInput {
   round: number;
 }
 
+/** What to do when Claude Code has no usable login; logged after `agent login`. */
+export const LOGIN_FIX = "sign in again with claude auth login";
+
 export type AgentRunOutcome =
   | { kind: "result"; result: AgentResult; transcript: string }
   /** Plan usage limit hit: ticket goes to Paused, no round is counted. */
   | { kind: "usage-limit"; transcript: string }
   /** Agent finished but wrote no valid result block. */
   | { kind: "no-result"; error: string; transcript: string }
+  /** Claude Code is not signed in or its login expired: no failed run is counted. */
+  | { kind: "login"; error: string; transcript: string }
   | { kind: "crashed"; error: string; transcript: string };
 
 /** "Run this stage on this ticket in this working copy and return a result." */

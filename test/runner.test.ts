@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DEFAULTS } from "../src/config.ts";
@@ -81,17 +81,62 @@ test("default tool lists let both stages run node and review write files", () =>
   assert.deepEqual(DEFAULTS.allowedTools, { build: defaultBuild, review: defaultReview });
 });
 
-// Starts the real runner loop for a few seconds and returns its log text.
-// The bogus token means no ticket is read and no agent starts.
-function startLog(extra: object) {
+/** process.env with PATH set to `dirs` plus node's own folder, and a bogus token. */
+function envWithPath(dirs: string[]) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH"));
+  env.PATH = [...dirs, path.dirname(process.execPath)].join(path.delimiter);
+  env.FOREMAN_GITHUB_TOKEN = "bogus-token-004";
+  return env;
+}
+
+/**
+ * A signed-in `claude` for the start check, so these tests never use the real login:
+ * node linked as bin/claude, which runs `auth` from the runner's folder for `claude auth status`.
+ */
+function fakeSignedInClaude(dir: string): string {
+  const bin = path.join(dir, "bin");
+  mkdirSync(bin);
+  const target = path.join(bin, process.platform === "win32" ? "claude.exe" : "claude");
+  try {
+    linkSync(process.execPath, target);
+  } catch {
+    copyFileSync(process.execPath, target);
+  }
+  writeFileSync(path.join(dir, "auth"), 'console.log(JSON.stringify({ loggedIn: true, loginExpiresAt: null }));\n');
+  return bin;
+}
+
+function newRunnerDir(extra: object = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "foreman-004-"));
   const config = { targetRepo: "foreman-test/none", targetPath: dir, testStartCommand: "none", pollIntervalSec: 600, ...extra };
   writeFileSync(path.join(dir, "foreman.config.json"), JSON.stringify(config));
+  return dir;
+}
+
+test("with no claude on PATH the runner prints the login message, exits 1 and takes no lock", () => {
+  const dir = newRunnerDir();
+  const r = spawnSync(process.execPath, [path.resolve("src/scripts/runner.ts")], {
+    cwd: dir,
+    encoding: "utf8",
+    timeout: 10000,
+    env: envWithPath([]),
+  });
+  assert.deepEqual(
+    { status: r.status, stdout: r.stdout, stderr: r.stderr.replace(/\r/g, "") },
+    { status: 1, stdout: "", stderr: "agent login: sign in again with claude auth login\n" },
+  );
+  assert.equal(existsSync(path.join(dir, "foreman.lock")), false);
+});
+
+// Starts the real runner loop for a few seconds and returns its log text.
+// The bogus token means no ticket is read and no agent starts.
+function startLog(extra: object) {
+  const dir = newRunnerDir(extra);
   spawnSync(process.execPath, [path.resolve("src/scripts/runner.ts")], {
     cwd: dir,
     encoding: "utf8",
     timeout: 10000,
-    env: { ...process.env, FOREMAN_GITHUB_TOKEN: "bogus-token-004" },
+    env: envWithPath([fakeSignedInClaude(dir)]),
   });
   const logs = path.join(dir, "logs");
   const text = readdirSync(logs).map((f) => readFileSync(path.join(logs, f), "utf8")).join("");
