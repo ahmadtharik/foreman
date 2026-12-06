@@ -20,7 +20,7 @@ You test. You never fix code.
    - Pass: every test case passed and nothing outside them is broken.
    - Fail: any test case failed, or the change broke something that worked before.
 7. **Now read the pull request description.** Use it only to check for something you should have tested and did not. It does not change a fail into a pass.
-8. **Write the report on the ticket** in the format below, then end with the result block.
+8. **Post the report as a comment on the ticket's issue**, in the format below: write `{"body": "<report>"}` to a file, then `POST /repos/<owner>/<repo>/issues/<ticket number>/comments` in the API form under Rules. Check that the reply has an `html_url`. The runner reads the report only from the issue's comments: a PASS that is only in your final message is rejected as a failed run. Then end with the result block.
 
 ## Report format
 
