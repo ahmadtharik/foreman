@@ -4,7 +4,8 @@
 import { hostname } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ClaudeCodeAgent } from "../agent/claude-code.ts";
+import { ClaudeCodeAgent, exec, loginUsable } from "../agent/claude-code.ts";
+import { LOGIN_FIX } from "../agent/types.ts";
 import { GitHubBoard } from "../board/github.ts";
 import { loadSettings, type Settings } from "../config.ts";
 import { GitHubPulls } from "../github/pulls.ts";
@@ -53,14 +54,29 @@ const deps: CycleDeps = {
 };
 
 if (dryRun) {
+  log(null, "login check", "skipped in dry run");
+  const before = logged;
   try {
     await runCycle(deps);
   } catch (e) {
     console.error(redact(`dry run failed: ${(e as Error).message}`));
     process.exit(1);
   }
-  if (logged === 0) log(null, "dry run", "nothing to do");
+  if (logged === before) log(null, "dry run", "nothing to do");
   process.exit(0);
+}
+
+// An expired login would fail every run; refuse to start instead.
+let loginOk = false;
+try {
+  const status = await exec("claude", ["auth", "status"], process.cwd(), 30_000, ["FOREMAN_GITHUB_TOKEN"]);
+  loginOk = loginUsable(status.code, status.stdout, new Date());
+} catch {
+  /* claude could not start, e.g. not on PATH */
+}
+if (!loginOk) {
+  console.error(`agent login: ${LOGIN_FIX}`);
+  process.exit(1);
 }
 
 let lock: Lock;

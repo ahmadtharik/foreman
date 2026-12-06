@@ -63,6 +63,9 @@ export function toOutcome(code: number | null, stdout: string, stderr: string): 
   if (code !== 0 && !text.includes("FOREMAN-RESULT")) {
     // Claude Code reports errors such as a failed sign-in in the JSON result, not on stderr.
     const reason = stderr.trim() || text.trim();
+    if (/Not logged in|Failed to authenticate/.test(text + stderr)) {
+      return { kind: "login", error: `exit ${code}: ${reason.slice(0, 500)}`, transcript };
+    }
     return { kind: "crashed", error: `exit ${code}: ${reason.slice(0, 500)}`, transcript };
   }
   try {
@@ -71,6 +74,27 @@ export function toOutcome(code: number | null, stdout: string, stderr: string): 
     if (e instanceof ResultParseError) return { kind: "no-result", error: e.message, transcript };
     throw e;
   }
+}
+
+/**
+ * True when `claude auth status` (JSON) reports a login still valid at `now`:
+ * exit 0, `loggedIn` true, and `loginExpiresAt` missing, null or in the future.
+ */
+export function loginUsable(code: number | null, stdout: string, now: Date): boolean {
+  if (code !== 0) return false;
+  let status: unknown;
+  try {
+    status = JSON.parse(stdout);
+  } catch {
+    return false;
+  }
+  if (typeof status !== "object" || status === null) return false;
+  const { loggedIn, loginExpiresAt } = status as { loggedIn?: unknown; loginExpiresAt?: unknown };
+  if (loggedIn !== true) return false;
+  if (loginExpiresAt === null || loginExpiresAt === undefined) return true;
+  if (typeof loginExpiresAt !== "string") return false;
+  const expires = Date.parse(loginExpiresAt);
+  return !Number.isNaN(expires) && expires > now.getTime();
 }
 
 export function exec(
