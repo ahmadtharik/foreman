@@ -30,10 +30,27 @@ interface Issue {
   labels: (string | { name?: string })[];
   pull_request?: unknown;
   state?: string;
+  created_at?: string;
 }
 
 interface Comment {
   body: string | null;
+  created_at?: string;
+}
+
+/** An issue comment with its time, for the run report. */
+export interface TimedComment {
+  body: string;
+  createdAt: Date;
+}
+
+/** An issue's identity, creation time and status, for the run report. */
+export interface IssueSummary {
+  number: number;
+  title: string;
+  createdAt: Date;
+  /** `null` when the issue does not have exactly one status label. */
+  status: Status | null;
 }
 
 const API = "https://api.github.com";
@@ -241,5 +258,22 @@ export class GitHubBoard implements BoardAdapter {
   async comments(number: number): Promise<string[]> {
     const comments = await this.#all<Comment>(`${API}/repos/${this.repo}/issues/${number}/comments?per_page=100`);
     return comments.map((c) => c.body ?? "");
+  }
+
+  /** Every comment with its time across `Link` pages, oldest first. */
+  async timedComments(number: number): Promise<TimedComment[]> {
+    const comments = await this.#all<Comment>(`${API}/repos/${this.repo}/issues/${number}/comments?per_page=100`);
+    return comments.map((c) => ({ body: c.body ?? "", createdAt: new Date(c.created_at ?? "") }));
+  }
+
+  /** One GET of the issue. Unlike `get`, no or two status labels give `null` status, not an error. */
+  async issue(number: number): Promise<IssueSummary> {
+    const issue = await this.#getIssue(`${API}/repos/${this.repo}/issues/${number}`);
+    return {
+      number: issue.number,
+      title: issue.title,
+      createdAt: new Date(issue.created_at ?? ""),
+      status: statusFromLabels(labelNames(issue)) ?? null,
+    };
   }
 }
