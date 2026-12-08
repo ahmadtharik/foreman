@@ -514,3 +514,13 @@ test("48.4: dry run logs would close for an open Done ticket and writes nothing"
   assert.equal(logs.filter((l) => l.startsWith("#30 would close")).length, 1, logs.join("\n"));
   assert.ok(!logs.some((l) => l.startsWith("#31 would close")));
 });
+
+test("a leftover worktree that prepare removed is logged before the run", async () => {
+  const build = new FakeAgent(result("build", 19, "built"));
+  const { worktrees, logs, cycle } = setup([fakeTicket({ number: 19, status: "Ready" })], { build });
+  worktrees.removed = ["/runs/ticket-19-build-1"];
+  await cycle();
+  const i = logs.indexOf("#19 remove leftover worktree: /runs/ticket-19-build-1");
+  assert.ok(i >= 0, logs.join("\n"));
+  assert.ok(logs[i + 1]!.startsWith("#19 run build:"));
+});

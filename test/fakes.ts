@@ -236,10 +236,12 @@ export class FakeAgent implements AgentAdapter {
 export class FakeWorktrees implements Worktrees {
   readonly calls: { method: "prepare" | "remove"; args: unknown[] }[] = [];
   headSha = "abc123";
+  /** Leftover worktrees the next prepare reports as removed. */
+  removed: string[] = [];
 
   async prepare(ticket: number, stage: StageName): Promise<PreparedWorktree> {
     this.calls.push({ method: "prepare", args: [ticket, stage] });
-    return { path: `/runs/ticket-${ticket}-${stage}`, branch: `foreman/ticket-${ticket}`, headSha: this.headSha };
+    return { path: `/runs/ticket-${ticket}-${stage}`, branch: `foreman/ticket-${ticket}`, headSha: this.headSha, removed: this.removed };
   }
 
   async remove(path: string): Promise<void> {

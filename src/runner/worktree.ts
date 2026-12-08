@@ -23,6 +23,8 @@ export interface PreparedWorktree {
   path: string;
   branch: string;
   headSha: string;
+  /** Leftover worktrees of an earlier, stopped run that were removed to free the branch. */
+  removed: string[];
 }
 
 /** One git worktree of the target repo per agent run. */
@@ -58,7 +60,9 @@ export class GitWorktrees implements Worktrees {
     await this.run(["worktree", "prune"], this.repoPath);
     const remoteExists = await this.refExists(`refs/remotes/origin/${branch}`);
 
+    const removed: string[] = [];
     if (stage === "build") {
+      removed.push(...(await this.freeBranch(branch)));
       const start = remoteExists ? `origin/${branch}` : "origin/main";
       await this.run(["worktree", "add", "-B", branch, wtPath, start], this.repoPath);
       if (remoteExists) await this.mergeMain(branch, wtPath);
@@ -68,7 +72,28 @@ export class GitWorktrees implements Worktrees {
     }
 
     const headSha = (await this.run(["rev-parse", "HEAD"], wtPath)).stdout.trim();
-    return { path: wtPath, branch, headSha };
+    return { path: wtPath, branch, headSha, removed };
+  }
+
+  /**
+   * A run that was stopped (runner killed) leaves its worktree behind, and that worktree
+   * still holds the ticket branch, so `worktree add -B` fails. Removes such worktrees,
+   * but only the runner's own ones under `root`. Returns the removed paths.
+   */
+  private async freeBranch(branch: string): Promise<string[]> {
+    const list = (await this.run(["worktree", "list", "--porcelain"], this.repoPath)).stdout;
+    const removed: string[] = [];
+    // Porcelain output: one block per worktree, a `worktree <path>` line then `branch <ref>`.
+    let wt = "";
+    for (const line of list.split(/\r?\n/)) {
+      if (line.startsWith("worktree ")) wt = line.slice("worktree ".length);
+      if (line !== `branch refs/heads/${branch}`) continue;
+      const rel = path.relative(path.resolve(this.root), path.resolve(wt));
+      if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+      await this.run(["worktree", "remove", "--force", wt], this.repoPath);
+      removed.push(wt);
+    }
+    return removed;
   }
 
   async remove(wtPath: string): Promise<void> {
