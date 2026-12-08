@@ -83,6 +83,21 @@ test("files follows pagination and sums additions and deletions", async () => {
   const files = await pulls.files(7);
   assert.deepEqual(files.paths, ["a.ts", "b.ts"]);
   assert.equal(files.changedLines, 17);
+  assert.equal(files.additions, 10);
+  assert.equal(files.deletions, 7);
+});
+
+test("forTicket sets the merge commit and time on a merged pull request only", async () => {
+  const merged = { ...pull(5, "closed", true), merge_commit_sha: "abc123" };
+  const open = { ...pull(7, "open"), merge_commit_sha: "testmerge7" };
+  const { pulls } = make({ [pullsUrl(3)]: { body: [merged] }, [pullsUrl(4)]: { body: [open] } });
+  const m = await pulls.forTicket(3);
+  assert.equal(m?.state, "merged");
+  assert.equal(m?.mergeCommitSha, "abc123");
+  assert.equal(m?.mergedAt?.toISOString(), "2026-01-01T00:00:00.000Z");
+  const o = await pulls.forTicket(4);
+  assert.equal(o?.state, "open");
+  assert.ok(o && !("mergeCommitSha" in o) && !("mergedAt" in o));
 });
 
 test("ciStatus applies the green, red and pending rules", async () => {

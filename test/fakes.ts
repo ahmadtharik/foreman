@@ -264,8 +264,15 @@ export class FakePulls implements Pulls {
   /** When set, `squashMerge` rejects with it. */
   mergeError?: Error;
 
-  /** Adds an open pull request for `ticket` and returns it. */
-  open(ticket: number, pr: number, files: PullFiles = { paths: [], changedLines: 0 }): PullRequest {
+  /**
+   * Adds an open pull request for `ticket` and returns it.
+   * Without `additions` and `deletions`, every changed line counts as an addition.
+   */
+  open(
+    ticket: number,
+    pr: number,
+    files: Omit<PullFiles, "additions" | "deletions"> & Partial<PullFiles> = { paths: [], changedLines: 0 },
+  ): PullRequest {
     const p: PullRequest = {
       number: pr,
       url: `https://github.com/owner/target/pull/${pr}`,
@@ -274,7 +281,7 @@ export class FakePulls implements Pulls {
       state: "open",
     };
     this.byTicket.set(ticket, p);
-    this.filesByPr.set(pr, files);
+    this.filesByPr.set(pr, { additions: files.changedLines, deletions: 0, ...files });
     return p;
   }
 

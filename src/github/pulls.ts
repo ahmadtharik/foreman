@@ -7,12 +7,20 @@ export interface PullRequest {
   headRef: string;
   headSha: string;
   state: PullState;
+  /** Set only on a merged pull request. */
+  mergeCommitSha?: string;
+  /** Set only on a merged pull request. */
+  mergedAt?: Date;
 }
 
 export interface PullFiles {
   paths: string[];
   /** Sum of additions and deletions across every file. */
   changedLines: number;
+  /** Sum of additions across every file. */
+  additions: number;
+  /** Sum of deletions across every file. */
+  deletions: number;
 }
 
 /** The pull request operations the runner needs. */
@@ -36,6 +44,7 @@ interface ApiPull {
   html_url: string;
   state: string;
   merged_at: string | null;
+  merge_commit_sha?: string | null;
   head: { ref: string; sha: string };
 }
 
@@ -66,7 +75,13 @@ function nextLink(link: string | null): string | undefined {
 
 function toPullRequest(p: ApiPull): PullRequest {
   const state: PullState = p.merged_at ? "merged" : p.state === "open" ? "open" : "closed";
-  return { number: p.number, url: p.html_url, headRef: p.head.ref, headSha: p.head.sha, state };
+  const pr: PullRequest = { number: p.number, url: p.html_url, headRef: p.head.ref, headSha: p.head.sha, state };
+  // An open pull request carries a test merge commit; only a merged one has a real one.
+  if (p.merged_at) {
+    if (p.merge_commit_sha) pr.mergeCommitSha = p.merge_commit_sha;
+    pr.mergedAt = new Date(p.merged_at);
+  }
+  return pr;
 }
 
 /** Newest first among those matching `state`. */
@@ -132,10 +147,9 @@ export class GitHubPulls implements Pulls {
   async files(pr: number): Promise<PullFiles> {
     const url = `${API}/repos/${this.repo}/pulls/${pr}/files?per_page=100`;
     const files = await this.#pages<ApiFile>(url, (p) => p);
-    return {
-      paths: files.map((f) => f.filename),
-      changedLines: files.reduce((sum, f) => sum + f.additions + f.deletions, 0),
-    };
+    const additions = files.reduce((sum, f) => sum + f.additions, 0);
+    const deletions = files.reduce((sum, f) => sum + f.deletions, 0);
+    return { paths: files.map((f) => f.filename), changedLines: additions + deletions, additions, deletions };
   }
 
   async ciStatus(sha: string): Promise<CiStatus> {

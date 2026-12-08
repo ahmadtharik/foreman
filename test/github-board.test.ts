@@ -216,6 +216,53 @@ test("a non-2xx response rejects with the status code and never the token", asyn
   await assert.rejects(board(fn, token).list(), (e: Error) => e.message.includes("404") && !e.message.includes(token));
 });
 
+test("timedComments returns every comment with its time across pages, oldest first, with GET only", async () => {
+  const page1 = `${API}/issues/5/comments?per_page=100`;
+  const page2 = `${page1}&page=2`;
+  const { fn, calls } = fakeFetch({
+    [page1]: { body: [{ body: "a", created_at: "2026-01-01T00:00:00Z" }], link: `<${page2}>; rel="next"` },
+    [page2]: { body: [{ body: null, created_at: "2026-01-02T03:04:05Z" }] },
+  });
+  const b = board(fn);
+  const timed = await b.timedComments(5);
+  assert.deepEqual(
+    timed.map((c) => ({ body: c.body, at: c.createdAt.toISOString() })),
+    [
+      { body: "a", at: "2026-01-01T00:00:00.000Z" },
+      { body: "", at: "2026-01-02T03:04:05.000Z" },
+    ],
+  );
+  assert.deepEqual(await b.comments(5), ["a", ""]);
+  assert.deepEqual([...new Set(calls.map((c) => c.method))], ["GET"]);
+});
+
+test("issue returns number, title, creation time and status, null for no or two status labels", async () => {
+  const at = "2026-11-28T03:15:40Z";
+  const routes: Record<string, Route> = {};
+  for (const [n, labels] of [[37, ["status: done", "other"]], [38, []], [39, ["status: qa", "status: ready"]]] as const) {
+    routes[`${API}/issues/${n}`] = { body: { ...issue({ number: n, labels: [...labels] }), created_at: at } };
+  }
+  const { fn, calls } = fakeFetch(routes);
+  const b = board(fn);
+  const got = [await b.issue(37), await b.issue(38), await b.issue(39)];
+  assert.deepEqual(
+    got.map((i) => [i.number, i.title, i.createdAt.toISOString(), i.status]),
+    [
+      [37, "Issue 37", "2026-11-28T03:15:40.000Z", "Done"],
+      [38, "Issue 38", "2026-11-28T03:15:40.000Z", null],
+      [39, "Issue 39", "2026-11-28T03:15:40.000Z", null],
+    ],
+  );
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((c) => c.method === "GET"));
+});
+
+test("issue rejects on a 404 without the token in the message", async () => {
+  const token = "secret-token-123";
+  const { fn } = fakeFetch({});
+  await assert.rejects(board(fn, token).issue(40), (e: Error) => e.message.includes("404") && !e.message.includes(token));
+});
+
 // Write methods use the repo from the ticket's test cases.
 const WREPO = "o/r";
 const WAPI = `https://api.github.com/repos/${WREPO}`;
