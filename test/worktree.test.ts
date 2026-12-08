@@ -42,13 +42,14 @@ test("build with no remote branch starts a new branch at origin/main", async () 
       ["fetch", "origin"],
       ["worktree", "prune"],
       ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/foreman/ticket-3"],
+      ["worktree", "list", "--porcelain"],
       ["worktree", "add", "-B", "foreman/ticket-3", r.path, "origin/main"],
       ["rev-parse", "HEAD"],
     ],
   );
   assert.deepEqual(
     calls.map((c) => c.cwd),
-    [REPO, REPO, REPO, REPO, r.path],
+    [REPO, REPO, REPO, REPO, REPO, r.path],
   );
 });
 
@@ -57,9 +58,9 @@ test("build with a remote branch continues it at its remote tip and merges origi
   const r = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(4, "build");
 
   assert.equal(r.headSha, "def456");
-  assert.deepEqual(calls[3]!.args, ["worktree", "add", "-B", "foreman/ticket-4", r.path, "origin/foreman/ticket-4"]);
-  assert.deepEqual(calls[4], { args: ["merge", "--no-edit", "origin/main"], cwd: r.path });
-  assert.deepEqual(calls[5], { args: ["rev-parse", "HEAD"], cwd: r.path });
+  assert.deepEqual(calls[4]!.args, ["worktree", "add", "-B", "foreman/ticket-4", r.path, "origin/foreman/ticket-4"]);
+  assert.deepEqual(calls[5], { args: ["merge", "--no-edit", "origin/main"], cwd: r.path });
+  assert.deepEqual(calls[6], { args: ["rev-parse", "HEAD"], cwd: r.path });
 });
 
 const isMerge = (args: string[]) => args[0] === "merge" && args[1] === "--no-edit";
@@ -72,8 +73,8 @@ test("a merge conflict aborts, removes the worktree and rejects with MergeConfli
 
   assert.ok(err instanceof MergeConflictError);
   assert.equal(err.message, "merge conflict with main on foreman/ticket-6");
-  const wtPath = calls[3]!.args[4]!;
-  assert.deepEqual(calls.slice(4), [
+  const wtPath = calls[4]!.args[4]!;
+  assert.deepEqual(calls.slice(5), [
     { args: ["merge", "--no-edit", "origin/main"], cwd: wtPath },
     { args: ["merge", "--abort"], cwd: wtPath },
     { args: ["worktree", "remove", "--force", wtPath], cwd: REPO },
@@ -132,3 +133,43 @@ test("a failing fetch stops prepare before any worktree is added", async () => {
   await assert.rejects(new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(1, "build"), /git fetch origin.*could not read from remote/);
   assert.equal(calls.length, 1);
 });
+
+const isList = (args: string[]) => args.join(" ") === "worktree list --porcelain";
+
+test("build removes a leftover worktree of a stopped run that holds the ticket branch", async () => {
+  const leftover = path.join(ROOT, "ticket-7-build-1");
+  const list = [
+    `worktree ${REPO}`, "HEAD aaa", "branch refs/heads/main", "",
+    `worktree ${leftover}`, "HEAD bbb", "branch refs/heads/foreman/ticket-7", "",
+    `worktree ${path.join(ROOT, "ticket-8-build-1")}`, "HEAD ccc", "branch refs/heads/foreman/ticket-8", "",
+  ].join("\n");
+  const { git, calls } = fakeGit((args) => {
+    if (isVerify(args)) return { code: 1 };
+    if (isList(args)) return { stdout: list };
+    return {};
+  });
+  const r = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(7, "build");
+
+  assert.deepEqual(r.removed, [leftover]);
+  assert.deepEqual(calls[4], { args: ["worktree", "remove", "--force", leftover], cwd: REPO });
+  assert.deepEqual(calls[5]!.args.slice(0, 3), ["worktree", "add", "-B"]);
+  assert.equal(calls.filter((c) => c.args[1] === "remove").length, 1);
+});
+
+test("build leaves a worktree outside the runs root alone, even on the ticket branch", async () => {
+  const list = ["worktree /elsewhere/wt", "HEAD bbb", "branch refs/heads/foreman/ticket-7", ""].join("\n");
+  const { git, calls } = fakeGit((args) => (isList(args) ? { stdout: list } : {}));
+  const r = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(7, "build");
+
+  assert.deepEqual(r.removed, []);
+  assert.ok(!calls.some((c) => c.args[1] === "remove"));
+});
+
+test("review does not look for leftover worktrees", async () => {
+  const { git, calls } = fakeGit();
+  const r = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(5, "review");
+
+  assert.deepEqual(r.removed, []);
+  assert.ok(!calls.some((c) => isList(c.args)));
+});
+

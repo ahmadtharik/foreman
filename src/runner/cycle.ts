@@ -156,6 +156,7 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
     try {
       const wt = await deps.worktrees.prepare(n, stage.name);
       headSha = wt.headSha;
+      for (const p of wt.removed) log(n, "remove leftover worktree", p);
       try {
         log(n, `run ${stage.name}`, `round ${ticket.round} in ${wt.path}`);
         outcome = await deps.agents[stage.name].run({
