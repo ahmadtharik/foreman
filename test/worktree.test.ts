@@ -172,4 +172,3 @@ test("review does not look for leftover worktrees", async () => {
   assert.deepEqual(r.removed, []);
   assert.ok(!calls.some((c) => isList(c.args)));
 });
-
