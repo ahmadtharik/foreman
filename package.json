@@ -13,7 +13,8 @@
     "setup:labels": "node src/scripts/setup-labels.ts",
     "create-tickets": "node src/scripts/create-tickets.ts",
     "smoke:board": "node src/scripts/smoke-board.ts",
-    "runner": "node src/scripts/runner.ts"
+    "runner": "node src/scripts/runner.ts",
+    "report": "node src/scripts/report.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
