@@ -65,10 +65,11 @@ export function toOutcome(code: number | null, stdout: string, stderr: string): 
   if (code !== 0 && !text.includes("FOREMAN-RESULT")) {
     // Claude Code reports errors such as a failed sign-in in the JSON result, not on stderr.
     const reason = stderr.trim() || text.trim();
+    const error = reason ? `exit ${code}: ${reason.slice(0, 500)}` : `exit ${code}`;
     if (/Not logged in|Failed to authenticate/.test(text + stderr)) {
-      return { kind: "login", error: `exit ${code}: ${reason.slice(0, 500)}`, transcript };
+      return { kind: "login", error, transcript };
     }
-    return { kind: "crashed", error: `exit ${code}: ${reason.slice(0, 500)}`, transcript };
+    return { kind: "crashed", error, transcript };
   }
   try {
     return { kind: "result", result: parseResult(text), transcript };
