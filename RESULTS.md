@@ -165,11 +165,11 @@ Run by `npm run runner` after the plan was approved by hand (PR #70). The run re
 | Tickets done | 4 of 4, all merged by the runner (PRs #75 to #78) at the commit the reviewer tested, after green CI |
 | Rounds per ticket | 1 review round each, no review failures |
 | Failed runs, Needs human, pauses | 0, 0, 0 |
-| Total time | 27 minutes from the first promote to the last Done. Each ticket 10 to 17 minutes from Ready to Done |
+| Total time | 27 minutes from the first promote to the last Done. Each ticket 10 to 22 minutes from Ready to Done |
 | Code merged | +278 / -11 lines |
 | Unit tests | 169 before, 178 after |
 | Files outside "Files likely touched" | 1 on #71 (`test/runner.test.ts`, named in a ticket comment by the runner) |
-| Plan usage | the 5-hour window went from 54% before the plan PR to 62% after 3 agent runs |
+| Plan usage | the 5-hour window went from 54% before the plan PR to 62% after 3 agent runs (plan usage readout) |
 
 Human interventions: none after plan approval. The first spec with no human step on any ticket.
 
