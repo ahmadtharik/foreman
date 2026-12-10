@@ -106,11 +106,32 @@ function fakeSignedInClaude(dir: string): string {
   return bin;
 }
 
-function newRunnerDir(extra: object = {}) {
+function newRunnerDir(extra: object = {}, targetPath?: string) {
   const dir = mkdtempSync(path.join(tmpdir(), "foreman-004-"));
-  const config = { targetRepo: "foreman-test/none", targetPath: dir, testStartCommand: "none", pollIntervalSec: 600, ...extra };
+  const config = { targetRepo: "foreman-test/none", targetPath: targetPath ?? dir, testStartCommand: "none", pollIntervalSec: 600, ...extra };
   writeFileSync(path.join(dir, "foreman.config.json"), JSON.stringify(config));
   return dir;
+}
+
+/**
+ * The folder that holds git, so tests with a narrowed PATH can still run it. On Windows,
+ * Git's cmd wrapper, which sets up the PATH that push needs for its helper programs.
+ */
+function gitDir(): string {
+  const r = spawnSync(process.platform === "win32" ? "where" : "which", ["git"], { encoding: "utf8" });
+  const found = r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const pick = found.find((p) => path.basename(path.dirname(p)).toLowerCase() === "cmd") ?? found[0]!;
+  return path.dirname(pick);
+}
+
+/** A clone whose local bare origin accepts a dry-run push, for the start push check. */
+function pushableTarget(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "foreman-006-"));
+  const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: dir }).status, 0, `git ${args.join(" ")}`);
+  git("init", "-q", "--bare", "o.git");
+  git("clone", "-q", "o.git", "w");
+  git("-C", "w", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+  return path.join(dir, "w");
 }
 
 test("with no claude on PATH the runner prints the login message, exits 1 and takes no lock", () => {
@@ -131,17 +152,35 @@ test("with no claude on PATH the runner prints the login message, exits 1 and ta
 // Starts the real runner loop for a few seconds and returns its log text.
 // The bogus token means no ticket is read and no agent starts.
 function startLog(extra: object) {
-  const dir = newRunnerDir(extra);
+  const target = pushableTarget();
+  const dir = newRunnerDir(extra, target);
   spawnSync(process.execPath, [path.resolve("src/scripts/runner.ts")], {
     cwd: dir,
     encoding: "utf8",
     timeout: 10000,
-    env: envWithPath([fakeSignedInClaude(dir)]),
+    env: envWithPath([fakeSignedInClaude(dir), gitDir()]),
   });
   const logs = path.join(dir, "logs");
   const text = readdirSync(logs).map((f) => readFileSync(path.join(logs, f), "utf8")).join("");
-  return { dir, text, starts: text.split("\n").filter((l) => / - start: /.test(l)) };
+  return { dir: target, text, starts: text.split("\n").filter((l) => / - start: /.test(l)) };
 }
+
+test("when git cannot push the runner prints the push message, exits 1 and takes no lock", () => {
+  const target = pushableTarget();
+  assert.equal(spawnSync("git", ["-C", target, "remote", "set-url", "origin", path.join(target, "..", "missing.git")]).status, 0);
+  const dir = newRunnerDir({}, target);
+  const r = spawnSync(process.execPath, [path.resolve("src/scripts/runner.ts")], {
+    cwd: dir,
+    encoding: "utf8",
+    timeout: 10000,
+    env: envWithPath([fakeSignedInClaude(dir), gitDir()]),
+  });
+  const lines = r.stderr.replace(/\r/g, "").split("\n");
+  assert.equal(r.status, 1);
+  assert.equal(lines[0], "git push: sign in so git can push without a prompt, for example with git credential-manager github login");
+  assert.match(lines.slice(1).join("\n"), /does not appear to be a git repository/);
+  assert.equal(existsSync(path.join(dir, "foreman.lock")), false);
+});
 
 const toolsPart = (line: string) => line.slice(line.indexOf("; build tools: "));
 

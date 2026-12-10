@@ -11,6 +11,7 @@ import { loadSettings, type Settings } from "../config.ts";
 import { GitHubPulls } from "../github/pulls.ts";
 import { runCycle, type CycleDeps, type CycleLog } from "../runner/cycle.ts";
 import { acquireLock, type Lock } from "../runner/lock.ts";
+import { checkPush, PUSH_FIX } from "../runner/push-check.ts";
 import { createLog } from "../runner/log.ts";
 import { GitWorktrees } from "../runner/worktree.ts";
 
@@ -55,6 +56,7 @@ const deps: CycleDeps = {
 
 if (dryRun) {
   log(null, "login check", "skipped in dry run");
+  log(null, "push check", "skipped in dry run");
   const before = logged;
   try {
     await runCycle(deps);
@@ -76,6 +78,14 @@ try {
 }
 if (!loginOk) {
   console.error(`agent login: ${LOGIN_FIX}`);
+  process.exit(1);
+}
+
+// A push that needs a sign-in prompt would hang every build; refuse to start instead.
+const push = await checkPush(path.resolve(settings.targetPath));
+if (!push.ok) {
+  console.error(`git push: ${PUSH_FIX}`);
+  console.error(redact(push.error));
   process.exit(1);
 }
 
