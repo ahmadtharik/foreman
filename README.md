@@ -1,33 +1,52 @@
 # Foreman
 
-Foreman lets one developer direct a team of AI agents through plan, build and review, using a GitHub Projects board as the shared workspace.
+Foreman lets one developer direct a team of AI agents through plan, build and review, using a GitHub issue board as the shared workspace.
 
-Status: F0 (setup). Not yet run end to end.
+## Status
+
+v1. Milestones F0 to F4 are done, and F5 (run reports and the write-up) is in progress.
+
+- Specs 001 and 002 were run by hand, one fresh session per stage.
+- Specs 003 to 005 were run by the runner (`npm run runner`). A human approved each plan. After that the runner promoted, built, reviewed and merged the tickets itself.
+- Spec 005 ran from Ready to Done with no human move on the board.
+- Pause and resume: the runner resumed a paused ticket live (#68). The pause itself was set by hand. A pause from Claude's real limit message is covered by unit tests only.
+
+Every number below comes from the board, the pull requests or a run report. Details in [RESULTS.md](RESULTS.md), what went wrong in [FAILURES.md](FAILURES.md), and why things are the way they are in [DECISIONS.md](DECISIONS.md).
 
 ## How it works
 
-1. **Planner** (skill `foreman-plan`, interactive): turns a specification into dependency-ordered tickets with a definition of done and test cases. A human approves before any ticket is created.
-2. **Builder** (skill `foreman-build`): builds one ticket in its own git worktree, opens a pull request, ends with a result block.
-3. **Reviewer** (skill `foreman-review`): tests the ticket against its own test cases, reports pass or fail with evidence.
-4. **Runner** (`src/`, F4): watches the board, starts agents, reads result blocks, moves tickets. Only the runner changes ticket status.
+1. **Planner** (skill `foreman-plan`, interactive): turns a specification into dependency-ordered tickets, each with a definition of done and test cases. A human approves the plan before any ticket is created.
+2. **Builder** (skill `foreman-build`): builds one ticket in its own git worktree, opens a pull request, and ends with a result block.
+3. **Reviewer** (skill `foreman-review`): tests the ticket against its own test cases in QA and posts a pass or fail report with evidence.
+4. **Runner** (`npm run runner`): watches the board, starts agents, reads their result blocks and moves tickets. Only the runner changes ticket status.
 
-## Layout
+The board is the ticket issues on GitHub. Status is one `status: ...` label per issue (Backlog, Ready, In progress, QA, Done, Needs human, Paused). Every move and claim is a comment, so the board's history is the run log.
 
-| Path | What |
-|---|---|
-| `.claude/skills/` | The three stage skills (`foreman-*`), plus `quality-review` for work on this repo. For another target repo, copy only the `foreman-*` skills. |
-| `specs/` | Specifications fed to the planner. |
-| `src/board/labels.ts` | Status and claim labels. Create them with `npm run setup:labels -- owner/name`. |
-| `src/types.ts` | Statuses, results, ticket shape. |
-| `src/ticket.ts` | Parses and lints the fixed ticket template. |
-| `src/result.ts` | Parses the `FOREMAN-RESULT` block. |
-| `src/config.ts` | Settings and the stage table (stages are data). |
-| `src/board/` | Board adapter interface (GitHub first). |
-| `src/agent/` | Agent adapter interface and the Claude Code implementation. |
+The runner's rules on top of the agents:
+- A pass is accepted only with a report that has one row of evidence per test case.
+- It merges only at the commit the reviewer tested, and only after CI is green.
+- A failed run is retried up to the round cap, then the ticket goes to Needs human.
+- A plan usage limit pauses the ticket instead of counting a failed run. The next cycle resumes it.
+- A claim older than the timeout is released, so a stopped runner does not hold a ticket.
+- Only one runner runs at a time (`foreman.lock`).
+
+## Results
+
+| Spec | Run by | Tickets done | Review fails | Failed runs | Human steps after plan approval | Code merged |
+|---|---|---|---|---|---|---|
+| 001 GitHub board adapter | hand | 5 of 5 | 0 | 0 | every status move (15) and 5 merges, by design | +971 / -58 |
+| 002 Runner | hand | 6 of 6 | 0 | 0 | every status move (18) and 6 merges, by design | +2103 / -38 |
+| 003 Runner start-up messages | runner | 2 of 2 | 0 | 2 | 4 on #37 (login, skill fix, branch merge, config); #38 none | +153 / -7 |
+| 004 Runner gaps | runner | 4 of 4 | 0 | 3 | 6 (git sign-in and a hand push, restart after the 5-hour limit, git account setting, two runner fixes, branch merge) | +456 / -23 |
+| 005 Run report | runner | 3 of 3 | 0 | 2 | 0 on the board; #63 fixed the cause of the 2 failed runs | +832 / -9 |
+
+Planted-bug audit: 1 of 1 caught. The reviewer of #3 found a removed token mask that the builder's weakened tests passed.
+
+Run reports written by `npm run report` are in [`reports/`](reports/).
 
 ## Run
 
-Requires Node 24+ and Claude Code signed in with a Claude plan. Do not set `ANTHROPIC_API_KEY`.
+Requires Node 24+, git, and Claude Code signed in with a Claude plan. Do not set `ANTHROPIC_API_KEY`.
 
 ```
 npm install
@@ -35,20 +54,44 @@ npm run check          # type check + unit tests
 npm run check:claude   # confirms a non-interactive run works on the plan
 ```
 
-## Runner
+Set up a target repo:
+1. Copy the `foreman-*` skills from `.claude/skills/` into the target repo.
+2. Create the status labels: `npm run setup:labels -- owner/name`.
+3. Copy `foreman.config.example.json` to `foreman.config.json` and set `targetRepo`, `targetPath` and the tool lists.
+4. Set `FOREMAN_GITHUB_TOKEN` to a fine-grained token for the target repo.
+5. Make sure git can push without a prompt.
 
-Needs `foreman.config.json` (copy `foreman.config.example.json`) and `FOREMAN_GITHUB_TOKEN`.
+Run a spec:
+1. Write the spec under `specs/`.
+2. Plan it in Claude Code with the `foreman-plan` skill, approve the plan, and create the tickets: `npm run create-tickets -- owner/name plans/<spec>.json`.
+3. Start the runner:
+   ```
+   npm run runner -- --dry-run   # one cycle: prints what it would do, changes nothing
+   npm run runner                # runs a cycle every pollIntervalSec until stopped
+   ```
+4. Watch the board. Tickets in Needs human say why in their last comment.
+5. Write the run report: `npm run report -- <spec> <ticket numbers>`, for example `npm run report -- 005 59 60 61`.
 
-```
-npm run runner -- --dry-run   # one cycle: prints what it would do, changes nothing
-npm run runner                # runs a cycle every pollIntervalSec until stopped
-```
+The runner logs each action to the console and to `logs/runner-<date>.log`.
 
-Only one runner runs at a time (`foreman.lock`). Each action is logged to the console and to `logs/runner-<date>.log`.
+## Layout
+
+| Path | What |
+|---|---|
+| `.claude/skills/` | The three stage skills (`foreman-*`), plus `quality-review` for work on this repo. |
+| `specs/`, `plans/` | Specifications and the approved plans made from them. |
+| `reports/` | Run reports. |
+| `src/runner/` | The runner cycle, lock, worktrees, evidence check and log. |
+| `src/board/` | Board adapter (GitHub issues and labels) and the comment formats. |
+| `src/agent/` | Agent adapter and the Claude Code implementation. |
+| `src/github/` | Pull requests and CI. |
+| `src/report/` | Run report analysis and rendering. |
+| `src/config.ts` | Settings and the stage table (stages are data). |
+| `src/ticket.ts`, `src/result.ts` | The ticket template and the `FOREMAN-RESULT` block. |
 
 ## Development workflow
 
-- Work on a short branch (`f1-planner`, `fix-result-parser`), never directly on `main`.
+- Work on a short branch, never directly on `main`.
 - Run `npm run check` before pushing.
 - Run the quality loop: a fresh reviewer runs the `quality-review` skill, blockers get fixed, repeat until clean (max 3 rounds). See `CLAUDE.md`.
 - Open a pull request. CI (`.github/workflows/ci.yml`) runs the type check and unit tests.
