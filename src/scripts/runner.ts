@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ClaudeCodeAgent, exec, loginUsable } from "../agent/claude-code.ts";
+import { withTranscripts } from "../agent/transcript.ts";
 import { LOGIN_FIX } from "../agent/types.ts";
 import { GitHubBoard } from "../board/github.ts";
 import { loadSettings, type Settings } from "../config.ts";
@@ -37,9 +38,12 @@ const log: CycleLog = (ticket, action, reason) => {
   writeLog(ticket, action, reason);
 };
 
-// Agents keep only the repo token; agentEnv strips any API key.
+// Agents keep only the repo token; agentEnv strips any API key. Each run's output is saved, token redacted.
 const agent = (tools: string[]) =>
-  new ClaudeCodeAgent({ allowedTools: tools, keepEnv: ["FOREMAN_GITHUB_TOKEN"], timeoutMs: settings.agentTimeoutMin * 60_000 });
+  withTranscripts(
+    new ClaudeCodeAgent({ allowedTools: tools, keepEnv: ["FOREMAN_GITHUB_TOKEN"], timeoutMs: settings.agentTimeoutMin * 60_000 }),
+    { dir: path.resolve("runs/transcripts"), secrets: [token], log },
+  );
 
 const deps: CycleDeps = {
   board: new GitHubBoard({ repo: settings.targetRepo, token, claimTimeoutMin: settings.claimTimeoutMin }),
