@@ -154,3 +154,28 @@ A real pause needs Claude to hit the plan limit, which means using the whole 5-h
 
 Seen live: the resume, from the board state alone, back to the right status. The spec 004 false pause on #49 also showed the runner moving a ticket to Paused and back to QA.
 Not seen live: a pause caused by Claude's real limit message. The match on `You've hit your 5-hour limit` (#56) is covered by unit tests only.
+
+## Spec 006: Push check and saved agent output
+
+Run by `npm run runner` after the plan was approved by hand (PR #70). The run report is [reports/006.md](reports/006.md).
+
+| Measure | Value |
+|---|---|
+| Tickets planned | 4 (#71 to #74): #71, #72 and #74 with no dependencies, #73 after #71 |
+| Tickets done | 4 of 4, all merged by the runner (PRs #75 to #78) at the commit the reviewer tested, after green CI |
+| Rounds per ticket | 1 review round each, no review failures |
+| Failed runs, Needs human, pauses | 0, 0, 0 |
+| Total time | 27 minutes from the first promote to the last Done. Each ticket 10 to 17 minutes from Ready to Done |
+| Code merged | +278 / -11 lines |
+| Unit tests | 169 before, 178 after |
+| Files outside "Files likely touched" | 1 on #71 (`test/runner.test.ts`, named in a ticket comment by the runner) |
+| Plan usage | the 5-hour window went from 54% before the plan PR to 62% after 3 agent runs |
+
+Human interventions: none after plan approval. The first spec with no human step on any ticket.
+
+After the last merge the runner was stopped and started again on the new code:
+- `--dry-run` printed `login check: skipped in dry run` and `push check: skipped in dry run`.
+- The real start passed the push check and logged the start line.
+- Saved transcripts are seen live from the next spec's runs. This run was built by a runner without them.
+
+All gaps that FAILURES.md listed as open are now fixed.

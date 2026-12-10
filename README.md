@@ -7,8 +7,8 @@ Foreman lets one developer direct a team of AI agents through plan, build and re
 v1. Milestones F0 to F4 are done, and F5 (run reports and the write-up) is in progress.
 
 - Specs 001 and 002 were run by hand, one fresh session per stage.
-- Specs 003 to 005 were run by the runner (`npm run runner`). A human approved each plan. After that the runner promoted, built, reviewed and merged the tickets itself.
-- Spec 005 ran from Ready to Done with no human move on the board.
+- Specs 003 to 006 were run by the runner (`npm run runner`). A human approved each plan. After that the runner promoted, built, reviewed and merged the tickets itself.
+- Spec 005 ran from Ready to Done with no human move on the board. Spec 006 needed no human step at all: 4 tickets in 27 minutes.
 - Pause and resume: the runner resumed a paused ticket live (#68). The pause itself was set by hand. A pause from Claude's real limit message is covered by unit tests only.
 
 Every number below comes from the board, the pull requests or a run report. Details in [RESULTS.md](RESULTS.md), what went wrong in [FAILURES.md](FAILURES.md), and why things are the way they are in [DECISIONS.md](DECISIONS.md).
@@ -28,6 +28,7 @@ The runner's rules on top of the agents:
 - A failed run is retried up to the round cap, then the ticket goes to Needs human.
 - A plan usage limit pauses the ticket instead of counting a failed run. The next cycle resumes it.
 - A claim older than the timeout is released, so a stopped runner does not hold a ticket.
+- It starts only if Claude Code is signed in and git can push without a prompt.
 - Only one runner runs at a time (`foreman.lock`).
 
 ## Results
@@ -39,6 +40,7 @@ The runner's rules on top of the agents:
 | 003 Runner start-up messages | runner | 2 of 2 | 0 | 2 | 4 on #37 (login, skill fix, branch merge, config); #38 none | +153 / -7 |
 | 004 Runner gaps | runner | 4 of 4 | 0 | 3 | 6 (git sign-in and a hand push, restart after the 5-hour limit, git account setting, two runner fixes, branch merge) | +456 / -23 |
 | 005 Run report | runner | 3 of 3 | 0 | 2 | 0 on the board; #63 fixed the cause of the 2 failed runs | +832 / -9 |
+| 006 Push check and saved agent output | runner | 4 of 4 | 0 | 0 | 0 | +278 / -11 |
 
 Planted-bug audit: 1 of 1 caught. The reviewer of #3 found a removed token mask that the builder's weakened tests passed.
 
@@ -72,7 +74,7 @@ Run a spec:
 4. Watch the board. Tickets in Needs human say why in their last comment.
 5. Write the run report: `npm run report -- <spec> <ticket numbers>`, for example `npm run report -- 005 59 60 61`.
 
-The runner logs each action to the console and to `logs/runner-<date>.log`.
+The runner logs each action to the console and to `logs/runner-<date>.log`, and saves each agent run's output to `runs/transcripts/`.
 
 ## Layout
 
