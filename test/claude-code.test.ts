@@ -53,3 +53,10 @@ test("a crash with non-JSON stdout and empty stderr reports raw stdout", () => {
   const out = toOutcome(1, "not json\n", "");
   assert.equal(out.kind === "crashed" && out.error, "exit 1: not json");
 });
+
+test("a failed run with no output reads exit 1, with no trailing colon", () => {
+  for (const stderr of ["", "   "]) {
+    const out = toOutcome(1, "", stderr);
+    assert.equal(out.kind === "crashed" && out.error, "exit 1");
+  }
+});
