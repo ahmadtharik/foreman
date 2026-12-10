@@ -139,4 +139,18 @@ Human interventions:
 
 F4 checks seen live:
 - Stale claim: released on the first cycle after the restart, once it was older than the timeout.
-- Not seen live: a ticket paused by a real usage limit and resumed.
+- Not seen live: a ticket paused by a real usage limit and resumed. See the pause and resume check below.
+
+## F4 check: pause and resume
+
+Run on 2026-12-10 with the runner on an empty board.
+
+A real pause needs Claude to hit the plan limit, which means using the whole 5-hour window. The runner starts `claude` directly, so the limit cannot be faked without a code change. So the pause was set by hand and the resume was left to the runner.
+
+- Test ticket #68 was created in Backlog with no ticket template, so the runner would never build it. It was moved to Paused with the runner's own move comment (`Moved from Backlog to Paused: usage limit reached ...`).
+- `npm run runner -- --dry-run` printed `#68 would resume: to Backlog`.
+- `npm run runner` resumed it on its first cycle, 4 seconds after start: `#68 resume: to Backlog, resumed after usage limit`. The issue's comments show the move from Paused back to Backlog, to the status it was paused from.
+- The runner was stopped after 40 seconds and #68 closed by hand.
+
+Seen live: the resume, from the board state alone, back to the right status. The spec 004 false pause on #49 also showed the runner moving a ticket to Paused and back to QA.
+Not seen live: a pause caused by Claude's real limit message. The match on `You've hit your 5-hour limit` (#56) is covered by unit tests only.

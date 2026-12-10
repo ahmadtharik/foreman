@@ -9,7 +9,7 @@ v1. Milestones F0 to F4 are done, and F5 (run reports and the write-up) is in pr
 - Specs 001 and 002 were run by hand, one fresh session per stage.
 - Specs 003 to 005 were run by the runner (`npm run runner`). A human approved each plan. After that the runner promoted, built, reviewed and merged the tickets itself.
 - Spec 005 ran from Ready to Done with no human move on the board.
-- Open: a ticket paused by a real plan usage limit and resumed by the runner has not been seen live. It is covered by unit tests.
+- Pause and resume: the runner resumed a paused ticket live (#68). The pause itself was set by hand. A pause from Claude's real limit message is covered by unit tests only.
 
 Every number below comes from the board, the pull requests or a run report. Details in [RESULTS.md](RESULTS.md), what went wrong in [FAILURES.md](FAILURES.md), and why things are the way they are in [DECISIONS.md](DECISIONS.md).
 
@@ -37,7 +37,7 @@ The runner's rules on top of the agents:
 | 001 GitHub board adapter | hand | 5 of 5 | 0 | 0 | every status move (15) and 5 merges, by design | +971 / -58 |
 | 002 Runner | hand | 6 of 6 | 0 | 0 | every status move (18) and 6 merges, by design | +2103 / -38 |
 | 003 Runner start-up messages | runner | 2 of 2 | 0 | 2 | 4 on #37 (login, skill fix, branch merge, config); #38 none | +153 / -7 |
-| 004 Runner gaps | runner | 4 of 4 | 0 | 3 | 5 (git sign-in and a hand push, restart after the 5-hour limit, git account setting, two runner fixes, branch merge) | +456 / -23 |
+| 004 Runner gaps | runner | 4 of 4 | 0 | 3 | 6 (git sign-in and a hand push, restart after the 5-hour limit, git account setting, two runner fixes, branch merge) | +456 / -23 |
 | 005 Run report | runner | 3 of 3 | 0 | 2 | 0 on the board; #63 fixed the cause of the 2 failed runs | +832 / -9 |
 
 Planted-bug audit: 1 of 1 caught. The reviewer of #3 found a removed token mask that the builder's weakened tests passed.
