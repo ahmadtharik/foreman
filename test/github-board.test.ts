@@ -626,6 +626,8 @@ test("board state and evidence come only from the token's own comments", async (
   const t = await b.get(30);
   assert.equal(t.round, 1);
   assert.equal(t.claim, undefined);
+  assert.equal(t.passedSha, undefined);
+  assert.equal(t.failedRuns, 0);
   assert.deepEqual(await b.comments(30), [formatRound(1)]);
   assert.deepEqual((await b.timedComments(30)).map((c) => c.body), [formatRound(1)]);
 });
@@ -646,4 +648,9 @@ test("the token's login is looked up once, and a failed lookup is not cached", a
   await b.comments(31);
   await b.comments(31);
   assert.equal(userCalls, 2);
+
+  userCalls = 1; // past the failing first call
+  const fresh = board(fn);
+  await Promise.all([fresh.comments(31), fresh.comments(31)]);
+  assert.equal(userCalls, 2, "concurrent reads share one lookup");
 });

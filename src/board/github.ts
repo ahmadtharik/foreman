@@ -133,24 +133,19 @@ export class GitHubBoard implements BoardAdapter {
     return out;
   }
 
-  /** The token's own GitHub login, fetched once. */
+  /** The token's own GitHub login, fetched once; a failed lookup is retried next time. */
   #ownLogin(): Promise<string> {
     this.#login ??= this.#request(`${API}/user`)
       .then((res) => res.json() as Promise<{ login?: string }>)
-      .then((u) => {
-        if (!u.login) throw new Error("GitHub GET /user returned no login");
-        return u.login;
+      .then((u) => u.login ?? Promise.reject(new Error("GitHub GET /user returned no login")))
+      .catch((e: unknown) => {
+        this.#login = undefined;
+        throw e;
       });
-    // A failed lookup is retried on the next call instead of being cached.
-    this.#login.catch(() => (this.#login = undefined));
     return this.#login;
   }
 
-  /**
-   * Comments written with this board's own token: the runner's moves and claims, and the
-   * agents' reports. On a public repo anyone can comment, so board state and evidence are
-   * read from these only.
-   */
+  /** Comments by the token's own login. Anyone can comment on a public repo, so state and evidence use only these. */
   async #ownComments(number: number): Promise<Comment[]> {
     const [login, comments] = await Promise.all([
       this.#ownLogin(),
@@ -282,12 +277,12 @@ export class GitHubBoard implements BoardAdapter {
     await this.#postComment(number, formatPassed(sha));
   }
 
-  /** Every comment body by this board's own login, across `Link` pages, oldest first. */
+  /** Every own comment body across `Link` pages, oldest first. */
   async comments(number: number): Promise<string[]> {
     return (await this.#ownComments(number)).map((c) => c.body ?? "");
   }
 
-  /** Every comment by this board's own login, with its time, across `Link` pages, oldest first. */
+  /** Every own comment with its time across `Link` pages, oldest first. */
   async timedComments(number: number): Promise<TimedComment[]> {
     return (await this.#ownComments(number)).map((c) => ({ body: c.body ?? "", createdAt: new Date(c.created_at ?? "") }));
   }
