@@ -4,7 +4,7 @@ Foreman lets one developer direct a team of AI agents through plan, build and re
 
 ## Status
 
-v1. Milestones F0 to F4 are done, and F5 (run reports and the write-up) is in progress.
+v1 is done: milestones F0 to F5. The write-up is in [WRITEUP.md](WRITEUP.md).
 
 - Specs 001 and 002 were run by hand, one fresh session per stage.
 - Specs 003 to 006 were run by the runner (`npm run runner`). A human approved each plan. After that the runner promoted, built, reviewed and merged the tickets itself.
