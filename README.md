@@ -29,6 +29,7 @@ The runner's rules on top of the agents:
 - A plan usage limit pauses the ticket instead of counting a failed run. The next cycle resumes it.
 - A claim older than the timeout is released, so a stopped runner does not hold a ticket.
 - It starts only if Claude Code is signed in and git can push without a prompt.
+- It reads board state and evidence only from comments by its own GitHub login, so an outside comment cannot change a ticket.
 - Only one runner runs at a time (`foreman.lock`).
 
 ## Results

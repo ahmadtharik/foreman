@@ -36,6 +36,7 @@ interface Issue {
 interface Comment {
   body: string | null;
   created_at?: string;
+  user?: { login?: string } | null;
 }
 
 /** An issue comment with its time, for the run report. */
@@ -87,6 +88,7 @@ export class GitHubBoard implements BoardAdapter {
   readonly #token: string;
   readonly #fetch: typeof fetch;
   readonly #now: () => Date;
+  #login?: Promise<string>;
 
   constructor(opts: GitHubBoardOptions) {
     this.repo = opts.repo;
@@ -129,6 +131,32 @@ export class GitHubBoard implements BoardAdapter {
       next = nextLink(res.headers.get("link"));
     }
     return out;
+  }
+
+  /** The token's own GitHub login, fetched once. */
+  #ownLogin(): Promise<string> {
+    this.#login ??= this.#request(`${API}/user`)
+      .then((res) => res.json() as Promise<{ login?: string }>)
+      .then((u) => {
+        if (!u.login) throw new Error("GitHub GET /user returned no login");
+        return u.login;
+      });
+    // A failed lookup is retried on the next call instead of being cached.
+    this.#login.catch(() => (this.#login = undefined));
+    return this.#login;
+  }
+
+  /**
+   * Comments written with this board's own token: the runner's moves and claims, and the
+   * agents' reports. On a public repo anyone can comment, so board state and evidence are
+   * read from these only.
+   */
+  async #ownComments(number: number): Promise<Comment[]> {
+    const [login, comments] = await Promise.all([
+      this.#ownLogin(),
+      this.#all<Comment>(`${API}/repos/${this.repo}/issues/${number}/comments?per_page=100`),
+    ]);
+    return comments.filter((c) => c.user?.login === login);
   }
 
   async #state(number: number): Promise<BoardState> {
@@ -254,16 +282,14 @@ export class GitHubBoard implements BoardAdapter {
     await this.#postComment(number, formatPassed(sha));
   }
 
-  /** Every comment body across `Link` pages, oldest first. */
+  /** Every comment body by this board's own login, across `Link` pages, oldest first. */
   async comments(number: number): Promise<string[]> {
-    const comments = await this.#all<Comment>(`${API}/repos/${this.repo}/issues/${number}/comments?per_page=100`);
-    return comments.map((c) => c.body ?? "");
+    return (await this.#ownComments(number)).map((c) => c.body ?? "");
   }
 
-  /** Every comment with its time across `Link` pages, oldest first. */
+  /** Every comment by this board's own login, with its time, across `Link` pages, oldest first. */
   async timedComments(number: number): Promise<TimedComment[]> {
-    const comments = await this.#all<Comment>(`${API}/repos/${this.repo}/issues/${number}/comments?per_page=100`);
-    return comments.map((c) => ({ body: c.body ?? "", createdAt: new Date(c.created_at ?? "") }));
+    return (await this.#ownComments(number)).map((c) => ({ body: c.body ?? "", createdAt: new Date(c.created_at ?? "") }));
   }
 
   /** One GET of the issue. Unlike `get`, no or two status labels give `null` status, not an error. */

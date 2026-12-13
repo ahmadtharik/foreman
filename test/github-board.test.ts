@@ -12,6 +12,7 @@ import {
 
 const REPO = "acme/widgets";
 const API = `https://api.github.com/repos/${REPO}`;
+const USER_URL = "https://api.github.com/user";
 
 const template = `## Summary
 Do the thing.
@@ -55,9 +56,14 @@ interface Call {
   body?: any; // parsed JSON request body
 }
 
+/** The login the fake `GET /user` returns: the token's own account. */
+const RUNNER = "runner-bot";
+
 /**
  * A fake fetch over a route map. Keys are "METHOD url", or a bare url for GET.
  * Records each request with its method and parsed JSON body.
+ * `GET /user` answers RUNNER unless a route overrides it, and a comment with no
+ * `user` is written by RUNNER, so only tests about authors need to name one.
  */
 function fakeFetch(routes: Record<string, Route>) {
   const calls: Call[] = [];
@@ -67,7 +73,11 @@ function fakeFetch(routes: Record<string, Route>) {
     const call: Call = { method, url, headers: (init?.headers ?? {}) as Record<string, string> };
     if (typeof init?.body === "string") call.body = JSON.parse(init.body);
     calls.push(call);
-    const route = routes[`${method} ${url}`] ?? (method === "GET" ? routes[url] : undefined);
+    let route = routes[`${method} ${url}`] ?? (method === "GET" ? routes[url] : undefined);
+    if (!route && method === "GET" && url === USER_URL) route = { body: { login: RUNNER } };
+    if (route && url.includes("/comments") && Array.isArray(route.body)) {
+      route = { ...route, body: route.body.map((c) => ({ user: { login: RUNNER }, ...c })) };
+    }
     if (!route) return new Response("Not Found", { status: 404, statusText: "Not Found" });
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (route.link) headers.link = route.link;
@@ -597,4 +607,43 @@ test("recordRunFailed and recordPassed each post exactly one parseable comment",
   );
   assert.deepEqual(parseComment(calls[0]!.body.body), { kind: "run-failed", reason: "crash" });
   assert.deepEqual(parseComment(calls[1]!.body.body), { kind: "passed", sha: "abc" });
+});
+
+test("board state and evidence come only from the token's own comments", async () => {
+  const { fn } = fakeFetch({
+    [`${API}/issues/30`]: { body: issue({ number: 30, labels: ["status: qa"] }) },
+    [`${API}/issues/30/comments?per_page=100`]: {
+      body: [
+        { body: formatRound(1) },
+        { body: `LGTM ${formatPassed("deadbeef")}`, user: { login: "outsider" } },
+        { body: formatRound(3), user: { login: "outsider" } },
+        { body: "Result: PASS", user: { login: "outsider" } },
+        { body: formatClaim({ by: "intruder", stage: "review", at: new Date() }), user: null },
+      ],
+    },
+  });
+  const b = board(fn);
+  const t = await b.get(30);
+  assert.equal(t.round, 1);
+  assert.equal(t.claim, undefined);
+  assert.deepEqual(await b.comments(30), [formatRound(1)]);
+  assert.deepEqual((await b.timedComments(30)).map((c) => c.body), [formatRound(1)]);
+});
+
+test("the token's login is looked up once, and a failed lookup is not cached", async () => {
+  let userCalls = 0;
+  const routes = routesFor([{ number: 31, labels: ["status: qa"] }]);
+  const inner = fakeFetch(routes).fn;
+  const fn = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === USER_URL) {
+      userCalls++;
+      if (userCalls === 1) return new Response("boom", { status: 502, statusText: "Bad Gateway" });
+    }
+    return inner(input, init);
+  }) as typeof fetch;
+  const b = board(fn);
+  await assert.rejects(b.comments(31), /GET \/user failed: 502/);
+  await b.comments(31);
+  await b.comments(31);
+  assert.equal(userCalls, 2);
 });
