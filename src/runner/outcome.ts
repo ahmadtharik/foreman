@@ -1,0 +1,123 @@
+import { LOGIN_FIX, type AgentRunOutcome } from "../agent/types.ts";
+import { parseComment } from "../board/comments.ts";
+import type { StageConfig } from "../config.ts";
+import type { Ticket } from "../types.ts";
+import type { CycleDeps } from "./cycle.ts";
+import { checkEvidence } from "./evidence.ts";
+
+/** Runs in a row without a valid result that send a ticket to Needs human. */
+export const MAX_FAILED_RUNS = 3;
+
+export async function applyOutcome(
+  deps: CycleDeps,
+  stage: StageConfig,
+  ticket: Ticket,
+  outcome: AgentRunOutcome,
+  headSha: string,
+) {
+  const { board, log, settings } = deps;
+  const n = ticket.number;
+
+  if (outcome.kind === "usage-limit") {
+    await board.move(n, "Paused", "usage limit reached");
+    log(n, "pause", "usage limit reached");
+    return;
+  }
+  if (outcome.kind === "login") {
+    // Not the ticket's fault: count no failed run and move nothing until someone signs in.
+    log(n, "agent login", LOGIN_FIX);
+    return;
+  }
+  if (outcome.kind !== "result") {
+    return runFailed(deps, ticket, `${outcome.kind}: ${outcome.error}`);
+  }
+
+  const r = outcome.result;
+  if (r.stage !== stage.name || r.ticket !== n) {
+    return runFailed(deps, ticket, `result for ${r.stage} #${r.ticket} does not match the ${stage.name} run on #${n}`);
+  }
+  const tr = stage.on[r.result];
+  if (!tr) return runFailed(deps, ticket, `stage ${stage.name} has no rule for result ${r.result}`);
+
+  // Rules enforced on top of the stage table: a pass needs evidence and merges
+  // later; a build needs an open pull request and a diff within maxDiffLines.
+  if (r.result === "pass") return acceptPass(deps, stage, ticket, headSha);
+  if (tr.action === "retry") {
+    log(n, "retry", `${r.result}: ${tr.log}`);
+    return;
+  }
+  let to = tr.to;
+  let reason = r.reason ? `${r.result}: ${r.reason}` : r.result;
+  if (r.result === "built") {
+    const tooBig = await checkBuild(deps, ticket);
+    if (tooBig === undefined) return;
+    if (tooBig) [to, reason] = ["Needs human", tooBig];
+  }
+  if (tr.countRound && ticket.round >= settings.maxRounds) {
+    const reason = `round cap ${settings.maxRounds} reached`;
+    await board.move(n, "Needs human", reason);
+    log(n, "move Needs human", reason);
+    return;
+  }
+  if (tr.countRound) await board.setRound(n, ticket.round + 1);
+  await board.move(n, to, reason);
+  log(n, `move ${to}`, reason);
+}
+
+/**
+ * After `built`: the ticket needs an open pull request. Names files outside
+ * "Files likely touched" in one comment. Returns the Needs human reason when the
+ * diff is over maxDiffLines, "" when it may go on, or undefined after a failed run.
+ */
+export async function checkBuild(deps: CycleDeps, ticket: Ticket): Promise<string | undefined> {
+  const { board, log, settings } = deps;
+  const n = ticket.number;
+  const pr = await deps.pulls.forTicket(n);
+  if (!pr || pr.state !== "open") {
+    await runFailed(deps, ticket, `built but no open pull request on foreman/ticket-${n}`);
+    return undefined;
+  }
+  const files = await deps.pulls.files(pr.number);
+  const listed = new Set(ticket.body?.filesLikelyTouched ?? []);
+  const outside = files.paths.filter((p) => !listed.has(p));
+  if (outside.length) {
+    const list = outside.map((p) => `- ${p}`).join("\n");
+    await board.comment(n, `Files outside "Files likely touched":\n${list}`);
+    log(n, "comment", `${outside.length} files outside "Files likely touched"`);
+  }
+  if (files.changedLines > settings.maxDiffLines) {
+    return `diff of ${files.changedLines} lines exceeds maxDiffLines ${settings.maxDiffLines}`;
+  }
+  return "";
+}
+
+/**
+ * After `pass`: every test case needs evidence in the report posted since this
+ * run's claim. Records the tested sha; the merge happens in a later cycle.
+ */
+export async function acceptPass(deps: CycleDeps, stage: StageConfig, ticket: Ticket, headSha: string): Promise<void> {
+  const { board, log } = deps;
+  const n = ticket.number;
+  const all = await board.comments(n);
+  const claimAt = all.findLastIndex((c) => {
+    const e = parseComment(c);
+    return e?.kind === "claim" && e.stage === stage.name;
+  });
+  const since = claimAt < 0 ? [] : all.slice(claimAt + 1);
+  const problems = checkEvidence(ticket.body?.testCases ?? [], since);
+  if (problems.length) return runFailed(deps, ticket, `pass rejected: ${problems.join("; ")}`);
+  await board.recordPassed(n, headSha);
+  log(n, "record pass", `tested ${headSha}, waiting to merge`);
+}
+
+export async function runFailed(deps: CycleDeps, ticket: Ticket, reason: string): Promise<void> {
+  const { board, log } = deps;
+  await board.recordRunFailed(ticket.number, reason);
+  const count = ticket.failedRuns + 1;
+  log(ticket.number, "run failed", `${reason} (${count} in a row)`);
+  if (count >= MAX_FAILED_RUNS) {
+    const why = `${MAX_FAILED_RUNS} runs in a row without a valid result`;
+    await board.move(ticket.number, "Needs human", why);
+    log(ticket.number, "move Needs human", why);
+  }
+}
