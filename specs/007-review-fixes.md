@@ -26,6 +26,7 @@ Nine items. Each is one ticket. "After" lists the tickets it must follow. Ticket
 - Unit tests fake git, the board, the agent and `fetch`. They never start Claude Code, push, or call the network.
 - A test that must change because the rule changed (`24.5b`, `6`) is rewritten to the new rule, with the reason in the PR. Other tests are not weakened or deleted.
 - No change to board statuses or the stage table beyond what an item says.
+- Items 3 and 4 both change `outcome.ts`: the plan chains 3 before 4. Each new file from item 9 stays under 300 lines.
 
 ## Out of scope
 
