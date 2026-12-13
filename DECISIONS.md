@@ -64,3 +64,9 @@ The skill borrows ideas, in its own words, from Cursor's thermo-nuclear code qua
 Foreman's stage agents do not use it yet, so spec results stay comparable. Adding it as a stage is a candidate for after spec 001.
 
 Stop rules in CLAUDE.md keep it from eating plan usage: a round cap, early stops when blockers stop dropping or come back, and a hard stop at a usage warning. Follow-up rounds only check the previous blockers and the new fixes, so the reviewer cannot keep finding fresh issues.
+
+## 2026-12-13: The board trusts only its own comments
+
+The repo is public, so anyone can comment on a ticket. Board state (claims, rounds, failed runs, a recorded pass) and the reviewer's evidence are read only from comments written by the token's own GitHub login, looked up once with `GET /user`. Before this, a hidden `<!-- foreman ... -->` marker from any account could record a pass and get a ticket merged with no review (finding R1 of the December codebase review).
+
+The token belongs to Ahmad's account, so his own hand-written comments still count. It must be a user token (a fine-grained personal access token): a GitHub App installation token cannot call `GET /user`, and the runner would stop at its first board read. The builder skill still reads review reports from the issue with its own API call; that is finding R17, left for spec 007.
