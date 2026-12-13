@@ -23,8 +23,8 @@ Foreman was built with itself: specs 001 and 002 by hand with the stage skills, 
 |---|---|
 | Specs | 6 |
 | Tickets done | 24 of 24 |
-| Review rounds | 1 per ticket. No review returned fail |
-| Failed runs | 7, all in specs 003 to 005, none from wrong code |
+| Review rounds | 1 per ticket. No review returned fail. #49's review ran 4 times: 1 false pause and 2 passes rejected for no posted report |
+| Failed runs (a crash or a rejected pass, counted toward the retry cap) | 7, all in specs 003 to 005, all caused by the runner, its environment or agent behaviour |
 | Code merged | +4793 / -146 lines |
 | Planted-bug audit | 1 of 1 caught |
 
@@ -46,7 +46,7 @@ Human steps after plan approval, per runner spec:
 
 Each was fixed in a skill or in the runner, and the next spec ran on the fix.
 
-**Live runs found what unit tests did not.** The limit message, the git account prompt and the leftover worktree all passed their unit tests. Each showed up only in a live run, and each fix was then checked live in the next spec.
+**Live runs found what unit tests did not.** The real limit message, the git sign-in prompt and the leftover worktree each showed up only in a live run. The git and worktree fixes then ran live: the worktree fix on the restart that found it, and the push check in spec 006. The limit-message fix has not been seen live (see below).
 
 **Human steps went to zero.** Spec 003 needed 4 steps and spec 004 needed 6, all caused by gaps now fixed. Spec 006 needed none.
 
