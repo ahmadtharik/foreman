@@ -1,6 +1,14 @@
 // In-memory fakes for the board, the agents, the worktrees and the pull requests. No network, git or Claude Code.
 import type { AgentAdapter, AgentRunInput, AgentRunOutcome } from "../src/agent/types.ts";
-import { formatClaim, formatMove, formatPassed, formatRelease, formatRunFailed } from "../src/board/comments.ts";
+import {
+  boardState,
+  formatClaim,
+  formatMove,
+  formatPassed,
+  formatRelease,
+  formatRound,
+  formatRunFailed,
+} from "../src/board/comments.ts";
 import type { BoardAdapter } from "../src/board/types.ts";
 import type { CiStatus, PullFiles, PullRequest, Pulls } from "../src/github/pulls.ts";
 import type { PreparedWorktree, Worktrees } from "../src/runner/worktree.ts";
@@ -73,9 +81,24 @@ export interface BoardCall {
   args: unknown[];
 }
 
-const WRITES = new Set(["create", "claim", "release", "move", "close", "setRound", "comment", "recordRunFailed", "recordPassed"]);
+const WRITES = new Set<string>(["create", "claim", "release", "move", "close", "setRound", "comment", "recordRunFailed", "recordPassed"]);
 
-/** In-memory board with the same state rules as the GitHub board. */
+/** A board write, the methods `failAfter` can make fail. */
+export type BoardWrite = "create" | "claim" | "release" | "move" | "close" | "setRound" | "comment" | "recordRunFailed" | "recordPassed";
+
+/** The fake runner's GitHub login. Only its comments count for board state, as on `GitHubBoard`. */
+export const RUNNER_LOGIN = "runner";
+
+export interface FakeComment {
+  author: string;
+  body: string;
+}
+
+/**
+ * In-memory board with the same state rules as the GitHub board: every write appends a
+ * runner comment, and claim, round, failed runs, passed sha and paused-from are rebuilt
+ * with `boardState` from the runner's comments only.
+ */
 export class FakeBoard implements BoardAdapter {
   readonly tickets = new Map<number, Ticket>();
   /** Tickets not in the open list (e.g. closed), readable with `get`. */
@@ -87,10 +110,13 @@ export class FakeBoard implements BoardAdapter {
   readonly calls: BoardCall[] = [];
   /** Every text written to the board. */
   readonly texts: string[] = [];
-  /** Comment bodies per ticket, oldest first, as the GitHub board would write them. */
-  readonly commentBodies = new Map<number, string[]>();
+  /** Comments per ticket, oldest first, with their authors. */
+  readonly commentLog = new Map<number, FakeComment[]>();
   readonly claimTimeoutMin: number;
   readonly now: () => Date;
+  /** Tickets whose initial state fields are already turned into runner comments. */
+  readonly #seeded = new Set<number>();
+  #failure?: { method: BoardWrite; steps: number };
 
   constructor(tickets: Ticket[], opts: { claimTimeoutMin?: number; now?: () => Date } = {}) {
     for (const t of tickets) this.tickets.set(t.number, t);
@@ -106,17 +132,64 @@ export class FakeBoard implements BoardAdapter {
     return this.calls.filter((c) => c.number === number && (!method || c.method === method));
   }
 
+  /** `method` throws `Error("fake failure")` once, after `steps` further successful board writes. */
+  failAfter(method: BoardWrite, steps: number): void {
+    this.#failure = { method, steps };
+  }
+
+  /** The open or closed ticket, with its state rebuilt from comments. */
+  #find(number: number): Ticket | undefined {
+    const t = this.tickets.get(number) ?? this.closed.get(number);
+    if (t) this.#sync(t);
+    return t;
+  }
+
   #t(number: number): Ticket {
-    const t = this.tickets.get(number);
+    const t = this.#find(number);
     if (!t) throw new Error(`#${number} not found`);
     return t;
   }
 
-  /** A comment written by someone other than the runner, e.g. the reviewer's report. */
-  addComment(number: number, body: string): void {
-    const list = this.commentBodies.get(number) ?? [];
-    list.push(body);
-    this.commentBodies.set(number, list);
+  /**
+   * The first time the board sees a ticket built with state fields (e.g. `fakeTicket({ claim })`),
+   * it puts runner comments holding that state before any other comment, so comments stay the only source.
+   */
+  #seed(t: Ticket): void {
+    if (this.#seeded.has(t.number)) return;
+    this.#seeded.add(t.number);
+    const bodies: string[] = [];
+    if (t.pausedFrom !== undefined) bodies.push(formatMove(t.pausedFrom, "Paused", "seeded"));
+    if (t.round !== 1) bodies.push(formatRound(t.round));
+    if (t.claim) bodies.push(formatClaim(t.claim));
+    for (let i = 0; i < t.failedRuns; i++) bodies.push(formatRunFailed("seeded"));
+    if (t.passedSha !== undefined) bodies.push(formatPassed(t.passedSha));
+    const list = this.commentLog.get(t.number) ?? [];
+    list.unshift(...bodies.map((body) => ({ author: RUNNER_LOGIN, body })));
+    this.commentLog.set(t.number, list);
+  }
+
+  #sync(t: Ticket): void {
+    this.#seed(t);
+    const own = (this.commentLog.get(t.number) ?? []).filter((c) => c.author === RUNNER_LOGIN).map((c) => c.body);
+    const state = boardState(own);
+    t.round = state.round;
+    t.failedRuns = state.failedRuns;
+    if (state.claim) t.claim = state.claim;
+    else delete t.claim;
+    if (state.passedSha !== undefined) t.passedSha = state.passedSha;
+    else delete t.passedSha;
+    if (state.pausedFrom !== undefined) t.pausedFrom = state.pausedFrom;
+    else delete t.pausedFrom;
+  }
+
+  /** A comment on the ticket. The default author is not the runner, so it never changes state. */
+  addComment(number: number, body: string, author = "someone"): void {
+    const t = this.tickets.get(number) ?? this.closed.get(number);
+    if (t) this.#seed(t);
+    const list = this.commentLog.get(number) ?? [];
+    list.push({ author, body });
+    this.commentLog.set(number, list);
+    if (t) this.#sync(t);
   }
 
   #record(method: string, number: number, ...args: unknown[]): void {
@@ -124,19 +197,40 @@ export class FakeBoard implements BoardAdapter {
     for (const a of args) if (typeof a === "string") this.texts.push(a);
   }
 
+  /** Records a write, then throws if `failAfter` picked this call. */
+  #write(method: BoardWrite, number: number, ...args: unknown[]): void {
+    this.#record(method, number, ...args);
+    const f = this.#failure;
+    if (f?.method === method && f.steps === 0) {
+      this.#failure = undefined;
+      throw new Error("fake failure");
+    }
+  }
+
+  /** Counts one successful write toward a pending `failAfter`. */
+  #succeeded(): void {
+    if (this.#failure && this.#failure.steps > 0) this.#failure.steps--;
+  }
+
+  /** Appends a runner comment for a write and counts the write as successful. */
+  #post(number: number, body: string): void {
+    this.#t(number);
+    this.addComment(number, body, RUNNER_LOGIN);
+    this.#succeeded();
+  }
+
   async create(input: { title: string; body: string; status: Status }): Promise<Ticket> {
     const number = Math.max(0, ...this.tickets.keys()) + 1;
-    this.#record("create", number, input.title, input.body, input.status);
+    this.#write("create", number, input.title, input.body, input.status);
     const t = fakeTicket({ number, status: input.status, rawBody: input.body });
     this.tickets.set(number, t);
-    return structuredClone(t);
+    this.#succeeded();
+    return structuredClone(this.#t(number));
   }
 
   async get(number: number): Promise<Ticket> {
     this.#record("get", number);
-    const t = this.tickets.get(number) ?? this.closed.get(number);
-    if (!t) throw new Error(`#${number} not found`);
-    return structuredClone(t);
+    return structuredClone(this.#t(number));
   }
 
   async list(filter?: { statuses?: Status[] }): Promise<Ticket[]> {
@@ -144,72 +238,66 @@ export class FakeBoard implements BoardAdapter {
     return [...this.tickets.values()]
       .filter((t) => !this.closedNumbers.has(t.number))
       .filter((t) => !filter?.statuses || filter.statuses.includes(t.status))
-      .map((t) => structuredClone(t));
+      .map((t) => structuredClone(this.#t(t.number)));
   }
 
   async claim(number: number, stage: StageName, by: string): Promise<Claim> {
-    this.#record("claim", number, stage, by);
-    const t = this.#t(number);
+    this.#write("claim", number, stage, by);
+    const current = this.#t(number).claim;
     const now = this.now();
-    if (t.claim && now.getTime() - t.claim.at.getTime() < this.claimTimeoutMin * 60_000) {
-      throw new Error(`#${number} is already claimed by ${t.claim.by}`);
+    if (current && now.getTime() - current.at.getTime() < this.claimTimeoutMin * 60_000) {
+      throw new Error(`#${number} is already claimed by ${current.by}`);
     }
-    t.claim = { by, stage, at: now };
-    this.addComment(number, formatClaim(t.claim));
-    return structuredClone(t.claim);
+    const claim: Claim = { by, stage, at: now };
+    this.#post(number, formatClaim(claim));
+    return claim;
   }
 
   async release(number: number, reason: string): Promise<void> {
-    this.#record("release", number, reason);
-    delete this.#t(number).claim;
-    this.addComment(number, formatRelease(reason));
+    this.#write("release", number, reason);
+    this.#post(number, formatRelease(reason));
   }
 
   async move(number: number, to: Status, reason: string): Promise<void> {
-    this.#record("move", number, to, reason);
+    this.#write("move", number, to, reason);
     const t = this.#t(number);
-    const from = t.status;
-    this.addComment(number, formatMove(from, to, reason));
+    this.#post(number, formatMove(t.status, to, reason));
     t.status = to;
-    t.failedRuns = 0;
-    delete t.passedSha;
-    if (to === "Paused") t.pausedFrom = from;
-    else delete t.pausedFrom;
     if (to === "Done") await this.close(number);
   }
 
   /** Recorded as a write; rejects with `closeError` when set. */
   async close(number: number): Promise<void> {
-    this.#record("close", number);
+    this.#write("close", number);
     if (this.closeError) throw this.closeError;
     this.closedNumbers.add(number);
+    this.#succeeded();
   }
 
   async setRound(number: number, round: number): Promise<void> {
-    this.#record("setRound", number, round);
-    this.#t(number).round = round;
+    this.#write("setRound", number, round);
+    this.#post(number, formatRound(round));
   }
 
   async comment(number: number, body: string): Promise<void> {
-    this.#record("comment", number, body);
-    this.addComment(number, body);
+    this.#write("comment", number, body);
+    this.#post(number, body);
   }
 
   async recordRunFailed(number: number, reason: string): Promise<void> {
-    this.#record("recordRunFailed", number, reason);
-    this.#t(number).failedRuns++;
-    this.addComment(number, formatRunFailed(reason));
+    this.#write("recordRunFailed", number, reason);
+    this.#post(number, formatRunFailed(reason));
   }
 
   async recordPassed(number: number, sha: string): Promise<void> {
-    this.#record("recordPassed", number, sha);
-    this.#t(number).passedSha = sha;
-    this.addComment(number, formatPassed(sha));
+    this.#write("recordPassed", number, sha);
+    this.#post(number, formatPassed(sha));
   }
 
+  /** Every comment body, oldest first, whoever wrote it. */
   async comments(number: number): Promise<string[]> {
     this.#record("comments", number);
-    return [...(this.commentBodies.get(number) ?? [])];
+    return (this.commentLog.get(number) ?? []).map((c) => c.body);
   }
 }
 
