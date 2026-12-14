@@ -26,7 +26,7 @@ The runner's rules on top of the agents:
 - A pass is accepted only with a report that has one row of evidence per test case.
 - It merges only at the commit the reviewer tested, and only after CI is green.
 - A failed run is retried up to the round cap, then the ticket goes to Needs human.
-- A plan usage limit pauses the ticket instead of counting a failed run. The next cycle resumes it.
+- A plan usage limit pauses the ticket instead of counting a failed run. No agent starts and nothing resumes until the reset time in Claude's message, or else a backoff of 30 minutes that doubles per limit in a row, up to 5 hours. Merges and promotions go on meanwhile.
 - A claim older than the timeout is released, so a stopped runner does not hold a ticket.
 - It starts only if Claude Code is signed in and git can push without a prompt.
 - It reads board state and evidence only from comments by its own GitHub login, so an outside comment cannot change a ticket.

@@ -10,7 +10,7 @@ import { LOGIN_FIX } from "../agent/types.ts";
 import { GitHubBoard } from "../board/github.ts";
 import { loadSettings, type Settings } from "../config.ts";
 import { GitHubPulls } from "../github/pulls.ts";
-import { runCycle, type CycleDeps, type CycleLog } from "../runner/cycle.ts";
+import { runCycle, UsageBackoff, type CycleDeps, type CycleLog } from "../runner/cycle.ts";
 import { acquireLock, type Lock } from "../runner/lock.ts";
 import { checkPush, PUSH_FIX } from "../runner/push-check.ts";
 import { createLog } from "../runner/log.ts";
@@ -56,6 +56,7 @@ const deps: CycleDeps = {
   log,
   dryRun,
   secrets: [token],
+  backoff: new UsageBackoff(),
 };
 
 if (dryRun) {

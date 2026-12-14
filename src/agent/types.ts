@@ -15,8 +15,11 @@ export const LOGIN_FIX = "sign in again with claude auth login";
 
 export type AgentRunOutcome =
   | { kind: "result"; result: AgentResult; transcript: string }
-  /** Plan usage limit hit: ticket goes to Paused, no round is counted. */
-  | { kind: "usage-limit"; transcript: string }
+  /**
+   * Plan usage limit hit: ticket goes to Paused, no round is counted, and no agent starts until a
+   * resume time: `resetAt` when the message carried a readable reset time, else a backoff.
+   */
+  | { kind: "usage-limit"; resetAt?: Date; transcript: string }
   /** Agent finished but wrote no valid result block. */
   | { kind: "no-result"; error: string; transcript: string }
   /** Claude Code is not signed in or its login expired: no failed run is counted. */
