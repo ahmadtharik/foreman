@@ -225,8 +225,7 @@ test("6b: backoff doubles per usage limit in a row from 30 minutes, stays at 300
     at = next;
   };
   for (let i = 0; i < 7; i++) await step();
-  assert.equal(gaps.length, 7);
-  assert.ok(gaps.every((g, i) => i === 0 || g >= gaps[i - 1]) && Math.max(...gaps) <= 360);
+  assert.deepEqual(gaps, [30, 60, 120, 240, 300, 300, 300]);
   assert.equal(review.runs.length, 7);
 
   review.fallback = () => ({ kind: "no-result", error: "no FOREMAN-RESULT block", transcript: "" });
