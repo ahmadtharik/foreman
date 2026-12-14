@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AgentRunOutcome } from "../src/agent/types.ts";
+import { formatRunFailed } from "../src/board/comments.ts";
 import { DEFAULTS, type Settings } from "../src/config.ts";
 import { runCycle } from "../src/runner/cycle.ts";
 import { MergeConflictError } from "../src/runner/worktree.ts";
 import type { ResultKind, StageName, Ticket } from "../src/types.ts";
-import { FakeAgent, FakeBoard, FakePulls, FakeWorktrees, fakeTicket } from "./fakes.ts";
+import { FakeAgent, FakeBoard, FakePulls, FakeWorktrees, RUNNER_LOGIN, fakeTicket } from "./fakes.ts";
 
 const NOW = new Date("2026-11-24T12:00:00Z");
 const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000);
@@ -224,7 +225,7 @@ test("7e: a login outcome records no failed run, moves nothing past In progress 
   assert.ok(logs.includes("#18 agent login: sign in again with claude auth login"));
 
   // Even with 2 failed runs already, login outcomes never reach Needs human.
-  board.tickets.get(18)!.failedRuns = 2;
+  for (let i = 0; i < 2; i++) board.addComment(18, formatRunFailed("crash"), RUNNER_LOGIN);
   await cycle();
   await cycle();
   assert.equal(build.runs.length, 3);
