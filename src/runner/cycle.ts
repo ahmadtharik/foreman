@@ -136,6 +136,21 @@ export async function runCycle(deps: CycleDeps): Promise<void> {
   await Promise.all(picks.map(({ stage, ticket }) => runPick({ ...deps, board, log }, stage, ticket)));
 }
 
+const FAIL_LINE = /^\s*Result:\s*FAIL\s*$/m;
+
+/**
+ * The latest `Result: FAIL` report among the runner's own comments (`comments` returns only those),
+ * or undefined when there is none or the read fails.
+ */
+async function latestFailReport(deps: CycleDeps, n: number): Promise<string | undefined> {
+  try {
+    return (await deps.board.comments(n)).findLast((c) => FAIL_LINE.test(c));
+  } catch (e) {
+    deps.log(n, "report read failed", (e as Error).message);
+    return undefined;
+  }
+}
+
 async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Promise<void> {
   const { board, log } = deps;
   const n = ticket.number;
@@ -153,6 +168,7 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
       ticket.status = "In progress";
       ticket.failedRuns = 0;
     }
+    const reviewReport = stage.name === "build" && ticket.round > 1 ? await latestFailReport(deps, n) : undefined;
     let outcome: AgentRunOutcome;
     let headSha = "";
     try {
@@ -167,6 +183,7 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
           ticket,
           workdir: wt.path,
           round: ticket.round,
+          ...(reviewReport !== undefined && { reviewReport }),
         });
       } finally {
         await attempt(log, n, "remove worktree", wt.path, () => deps.worktrees.remove(wt.path));

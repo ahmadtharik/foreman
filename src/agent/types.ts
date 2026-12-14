@@ -6,6 +6,8 @@ export interface AgentRunInput {
   ticket: Ticket;
   workdir: string; // the ticket's own git worktree
   round: number;
+  /** Build of a returned ticket: the latest `Result: FAIL` report posted by the runner's own login. */
+  reviewReport?: string;
 }
 
 /** What to do when Claude Code has no usable login; logged after `agent login`. */

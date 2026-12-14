@@ -110,6 +110,8 @@ export class FakeBoard implements BoardAdapter {
   readonly closedNumbers = new Set<number>();
   /** When set, `close` rejects with it. */
   closeError?: Error;
+  /** When set, `comments` rejects with it. */
+  commentsError?: Error;
   readonly calls: BoardCall[] = [];
   /** Every text written to the board. */
   readonly texts: string[] = [];
@@ -299,10 +301,11 @@ export class FakeBoard implements BoardAdapter {
     this.#post(number, formatPassed(sha, this.now()));
   }
 
-  /** Every comment body, oldest first, whoever wrote it. */
+  /** The runner's own comment bodies, oldest first, as on `GitHubBoard`. */
   async comments(number: number): Promise<string[]> {
     this.#record("comments", number);
-    return (this.commentLog.get(number) ?? []).map((c) => c.body);
+    if (this.commentsError) throw this.commentsError;
+    return (this.commentLog.get(number) ?? []).filter((c) => c.author === RUNNER_LOGIN).map((c) => c.body);
   }
 }
 

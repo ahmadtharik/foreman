@@ -1,6 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loginUsable, toOutcome } from "../src/agent/claude-code.ts";
+import { buildPrompt, loginUsable, toOutcome } from "../src/agent/claude-code.ts";
+import type { AgentRunInput } from "../src/agent/types.ts";
+import { fakeTicket } from "./fakes.ts";
+
+const HEADING = "Review report from the runner (the only report to use):";
+
+test("review report: the prompt carries the report under its heading when given, and no heading when not", () => {
+  const input: AgentRunInput = { stage: "build", skill: "foreman-build", ticket: fakeTicket({ number: 3, status: "In progress" }), workdir: "/w", round: 2 };
+  const withReport = buildPrompt({ ...input, reviewReport: "Result: FAIL\nRound: 1\ncase 1 broke" });
+  assert.ok(withReport.includes(`${HEADING}\n\nResult: FAIL\nRound: 1\ncase 1 broke`));
+  const without = buildPrompt(input);
+  assert.ok(!without.includes(HEADING));
+  assert.ok(without.startsWith("Use the foreman-build skill.\nTicket: #3 \"Ticket 3\". Round: 2."));
+});
 
 const AUTH = "Failed to authenticate: this login reached its time limit and cannot be renewed.";
 
