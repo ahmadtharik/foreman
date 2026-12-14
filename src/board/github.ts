@@ -21,6 +21,8 @@ export interface GitHubBoardOptions {
   fetch?: typeof fetch;
   /** Clock for claim times and staleness; defaults to the system clock. */
   now?: () => Date;
+  /** Told once per `list` about each open Foreman issue without exactly one status label. */
+  onWarn?: (message: string) => void;
 }
 
 interface Issue {
@@ -69,6 +71,20 @@ function nextLink(link: string | null): string | undefined {
 const labelNames = (issue: Issue): string[] =>
   issue.labels.map((l) => (typeof l === "string" ? l : (l.name ?? "")));
 
+const STATUS_NAMES = new Set(Object.values(STATUS_LABELS).map((l) => l.name));
+
+/** Why an open Foreman issue has no single status label; undefined when it has one or is not a Foreman issue. */
+function lostReason(issue: Issue): string | undefined {
+  const labels = labelNames(issue);
+  const statuses = labels.filter((l) => STATUS_NAMES.has(l));
+  if (statuses.length === 1) return undefined;
+  if (statuses.length === 0) {
+    const marker = labels.find((l) => l.startsWith("foreman:"));
+    return marker ? `#${issue.number} has label "${marker}" but no status label` : undefined;
+  }
+  return `#${issue.number} has ${statuses.length} status labels: ${statuses.join(", ")}`;
+}
+
 /** A Ticket from an issue, with the body parsed or flagged as unparseable. */
 function withBody(issue: Issue, status: Status, round: number): Ticket {
   const rawBody = issue.body ?? "";
@@ -88,6 +104,7 @@ export class GitHubBoard implements BoardAdapter {
   readonly #token: string;
   readonly #fetch: typeof fetch;
   readonly #now: () => Date;
+  readonly #onWarn: (message: string) => void;
   #login?: Promise<string>;
 
   constructor(opts: GitHubBoardOptions) {
@@ -96,6 +113,7 @@ export class GitHubBoard implements BoardAdapter {
     this.#token = opts.token;
     this.#fetch = opts.fetch ?? globalThis.fetch;
     this.#now = opts.now ?? (() => new Date());
+    this.#onWarn = opts.onWarn ?? (() => {});
   }
 
   /** Rejects on a non-2xx status, except one listed in `allow`. */
@@ -187,7 +205,11 @@ export class GitHubBoard implements BoardAdapter {
     for (const issue of issues) {
       if (issue.pull_request) continue;
       const status = statusFromLabels(labelNames(issue));
-      if (!status) continue;
+      if (!status) {
+        const lost = lostReason(issue);
+        if (lost) this.#onWarn(`${lost}, so the runner skips it`);
+        continue;
+      }
       if (filter?.statuses && !filter.statuses.includes(status)) continue;
       tickets.push(await this.#toTicket(issue, status));
     }
@@ -204,7 +226,10 @@ export class GitHubBoard implements BoardAdapter {
     return withBody(issue, input.status, 1);
   }
 
-  /** Check-then-write: fails while a claim younger than `claimTimeoutMin` exists; a stale one is replaced. */
+  /**
+   * Check-then-write: fails while a claim younger than `claimTimeoutMin` exists; a stale one is replaced.
+   * The comment goes first, since it is the claim; if the label then fails, a release comment undoes it.
+   */
   async claim(number: number, stage: StageName, by: string): Promise<Claim> {
     const now = this.#now();
     const { claim: current } = await this.#state(number);
@@ -214,8 +239,14 @@ export class GitHubBoard implements BoardAdapter {
       );
     }
     const claim: Claim = { by, stage, at: now };
-    await this.#request(`${API}/repos/${this.repo}/issues/${number}/labels`, "POST", { labels: [CLAIM_LABEL.name] });
     await this.#postComment(number, formatClaim(claim));
+    try {
+      await this.#request(`${API}/repos/${this.repo}/issues/${number}/labels`, "POST", { labels: [CLAIM_LABEL.name] });
+    } catch (e) {
+      // Best effort: the label error is the one to report.
+      await this.#postComment(number, formatRelease("claim label failed")).catch(() => {});
+      throw e;
+    }
     return claim;
   }
 
@@ -237,7 +268,8 @@ export class GitHubBoard implements BoardAdapter {
   }
 
   /**
-   * Removes every status label present (so it also recovers a ticket with none or two), keeps other labels.
+   * Adds the new status label, then removes every other status label present (so it also recovers a
+   * ticket with none or two), keeps other labels. A failure halfway leaves the old label or two, never none.
    * A move to Done also closes the issue as completed.
    */
   async move(number: number, to: Status, reason: string): Promise<void> {
@@ -245,11 +277,11 @@ export class GitHubBoard implements BoardAdapter {
     const issue = await this.#getIssue(issueUrl);
     const labels = labelNames(issue);
     const from = statusFromLabels(labels) ?? null;
-    const statusNames = new Set(Object.values(STATUS_LABELS).map((l) => l.name));
-    for (const name of labels.filter((l) => statusNames.has(l))) {
+    const toName = STATUS_LABELS[to].name;
+    await this.#request(`${issueUrl}/labels`, "POST", { labels: [toName] });
+    for (const name of labels.filter((l) => STATUS_NAMES.has(l) && l !== toName)) {
       await this.#request(`${issueUrl}/labels/${encodeURIComponent(name)}`, "DELETE");
     }
-    await this.#request(`${issueUrl}/labels`, "POST", { labels: [STATUS_LABELS[to].name] });
     await this.#postComment(number, formatMove(from, to, reason));
     if (to === "Done") await this.#closeIssue(issueUrl, issue);
   }

@@ -46,7 +46,12 @@ const agent = (tools: string[]) =>
   );
 
 const deps: CycleDeps = {
-  board: new GitHubBoard({ repo: settings.targetRepo, token, claimTimeoutMin: settings.claimTimeoutMin }),
+  board: new GitHubBoard({
+    repo: settings.targetRepo,
+    token,
+    claimTimeoutMin: settings.claimTimeoutMin,
+    onWarn: (message) => log(null, "lost ticket", message),
+  }),
   agents: { build: agent(settings.allowedTools.build), review: agent(settings.allowedTools.review) },
   worktrees: new GitWorktrees({ repoPath: path.resolve(settings.targetPath), root: path.resolve("runs/worktrees") }),
   pulls: new GitHubPulls({ repo: settings.targetRepo, token }),

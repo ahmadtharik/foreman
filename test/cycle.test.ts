@@ -100,6 +100,17 @@ test("1b: a dependency outside the open list is read with get; a failed read cou
   assert.equal(board.callsFor(99, "get").length, 1);
 });
 
+test("89.1: blocked dependency: one that get cannot read logs blocked once per cycle and stays in Backlog", async () => {
+  const { board, logs, cycle } = setup([fakeTicket({ number: 5, status: "Backlog", deps: [9999] })]);
+  const blocked = () => logs.filter((l) => l === "#5 blocked: #5 depends on #9999, which cannot be read");
+  await cycle();
+  assert.equal(blocked().length, 1);
+  assert.equal(status(board, 5), "Backlog");
+  await cycle();
+  assert.equal(blocked().length, 2);
+  assert.equal(status(board, 5), "Backlog");
+});
+
 test("2: releases a stale claim and reviews that ticket; a younger claim is left alone", async () => {
   const review = new FakeAgent(result("review", 4, "pass"));
   const { board, cycle } = setup(

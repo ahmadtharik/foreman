@@ -214,6 +214,41 @@ test("list includes tickets with unparseable bodies, flagged", async () => {
   assert.equal(all.find((t) => t.number === 1)?.parseError, undefined);
 });
 
+test("list warns once per call for each Foreman issue with no status label or two, naming it", async () => {
+  const { fn } = fakeFetch(
+    listRoutes([
+      { number: 7, labels: ["foreman: claimed"] },
+      { number: 8, labels: ["status: ready", "status: qa"] },
+    ]),
+  );
+  const warnings: string[] = [];
+  const b = new GitHubBoard({ repo: REPO, token: "t0ken", claimTimeoutMin: 30, fetch: fn, onWarn: (m) => warnings.push(m) });
+  const all = await b.list();
+  assert.deepEqual(
+    all.map((t) => t.number),
+    [1, 4],
+  );
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0]!, /^#7 .*no status label/);
+  assert.match(warnings[1]!, /^#8 has 2 status labels: status: ready, status: qa/);
+  await b.list();
+  assert.equal(warnings.length, 4);
+});
+
+test("list skips issues that are not Foreman tickets without a warning", async () => {
+  const { fn } = fakeFetch(
+    listRoutes([
+      { number: 9, labels: [] },
+      { number: 10, labels: ["bug", "help wanted"] },
+      { number: 11, labels: ["status: ready", "status: qa"], pull_request: { url: "x" } },
+    ]),
+  );
+  const warnings: string[] = [];
+  const b = new GitHubBoard({ repo: REPO, token: "t0ken", claimTimeoutMin: 30, fetch: fn, onWarn: (m) => warnings.push(m) });
+  await b.list();
+  assert.deepEqual(warnings, []);
+});
+
 test("a non-2xx response rejects with the status code and never the token", async () => {
   const token = "secret-token-123";
   const fn = (async () =>
@@ -311,13 +346,13 @@ test("move replaces the status label, keeps other labels, and posts a parseable 
   assert.deepEqual(
     w.map((c) => `${c.method} ${c.url}`),
     [
-      `DELETE ${WAPI}/issues/3/labels/status%3A%20ready`,
       `POST ${WAPI}/issues/3/labels`,
+      `DELETE ${WAPI}/issues/3/labels/status%3A%20ready`,
       `POST ${WAPI}/issues/3/comments`,
     ],
   );
   assert.ok(!calls.some((c) => c.method === "DELETE" && c.url.endsWith("/labels/bug")));
-  assert.deepEqual(w[1]!.body, { labels: ["status: qa"] });
+  assert.deepEqual(w[0]!.body, { labels: ["status: qa"] });
   assert.deepEqual(parseComment(w[2]!.body.body), { kind: "move", from: "Ready", to: "QA", reason: "built" });
 });
 
@@ -332,7 +367,7 @@ test("move removes both status labels when there are two, and records from as nu
   await wboard(fn).move(4, "Needs human", "recovered");
   const w = writes(calls);
   assert.equal(w.filter((c) => c.method === "DELETE").length, 2);
-  assert.deepEqual(w[2]!.body, { labels: ["status: needs human"] });
+  assert.deepEqual(w[0]!.body, { labels: ["status: needs human"] });
   assert.deepEqual(parseComment(w[3]!.body.body), {
     kind: "move",
     from: null,
@@ -356,6 +391,31 @@ test("move with no status label deletes nothing and records from as null", async
   assert.deepEqual(parseComment(w[1]!.body.body), { kind: "move", from: null, to: "Backlog", reason: "first status" });
 });
 
+test("move adds the new label first: a failed label POST rejects before any label DELETE", async () => {
+  const { fn, calls } = fakeFetch({
+    [`${WAPI}/issues/3`]: { body: issue({ number: 3, labels: ["status: ready"] }) },
+    [`DELETE ${WAPI}/issues/3/labels/status%3A%20ready`]: { body: [] },
+    [`POST ${WAPI}/issues/3/labels`]: { status: 500, body: {} },
+    [`POST ${WAPI}/issues/3/comments`]: { status: 201, body: {} },
+  });
+  await assert.rejects(wboard(fn).move(3, "QA", "built"), /POST .*labels failed: 500/);
+  assert.deepEqual(
+    writes(calls).map((c) => `${c.method} ${c.url}`),
+    [`POST ${WAPI}/issues/3/labels`],
+  );
+  assert.ok(!calls.some((c) => c.method === "DELETE"));
+});
+
+test("move adds the new label first: a move to the current status deletes nothing", async () => {
+  const { fn, calls } = fakeFetch({
+    [`${WAPI}/issues/3`]: { body: issue({ number: 3, labels: ["status: qa"] }) },
+    [`POST ${WAPI}/issues/3/labels`]: { body: [] },
+    [`POST ${WAPI}/issues/3/comments`]: { status: 201, body: {} },
+  });
+  await wboard(fn).move(3, "QA", "again");
+  assert.ok(!calls.some((c) => c.method === "DELETE"));
+});
+
 const closeRoutes = (state: "open" | "closed"): Record<string, Route> => ({
   [`${WAPI}/issues/6`]: { body: { ...issue({ number: 6, labels: ["status: qa"] }), state } },
   [`DELETE ${WAPI}/issues/6/labels/status%3A%20qa`]: { body: [] },
@@ -370,7 +430,7 @@ test("move to Done closes an open issue as completed with one PATCH, after the l
   const w = writes(calls);
   assert.deepEqual(
     w.map((c) => c.method),
-    ["DELETE", "POST", "POST", "PATCH"],
+    ["POST", "DELETE", "POST", "PATCH"],
   );
   assert.equal(w[3]!.url, `${WAPI}/issues/6`);
   assert.deepEqual(w[3]!.body, { state: "closed", state_reason: "completed" });
@@ -483,10 +543,38 @@ test("claim on an unclaimed ticket adds the claim label, posts a claim comment, 
   const w = writes(calls);
   assert.deepEqual(
     w.map((x) => `${x.method} ${x.url}`),
-    [`POST ${WAPI}/issues/4/labels`, `POST ${WAPI}/issues/4/comments`],
+    [`POST ${WAPI}/issues/4/comments`, `POST ${WAPI}/issues/4/labels`],
   );
-  assert.deepEqual(w[0]!.body, { labels: ["foreman: claimed"] });
-  assert.deepEqual(parseComment(w[1]!.body.body), { kind: "claim", by: "runner-1", stage: "build", at: NOW });
+  assert.deepEqual(w[1]!.body, { labels: ["foreman: claimed"] });
+  assert.deepEqual(parseComment(w[0]!.body.body), { kind: "claim", by: "runner-1", stage: "build", at: NOW });
+});
+
+test("claim label failure: the comment goes first, then a release comment, and the claim rejects", async () => {
+  const { fn, calls } = liveComments([], {
+    [`POST ${WAPI}/issues/4/labels`]: { status: 500, body: {} },
+  });
+  const b = cboard(fn);
+  await assert.rejects(b.claim(4, "build", "runner-1"), /POST .*labels failed: 500/);
+  const w = writes(calls);
+  assert.deepEqual(
+    w.map((x) => `${x.method} ${x.url}`),
+    [`POST ${WAPI}/issues/4/comments`, `POST ${WAPI}/issues/4/labels`, `POST ${WAPI}/issues/4/comments`],
+  );
+  assert.equal(parseComment(w[0]!.body.body)?.kind, "claim");
+  assert.equal(parseComment(w[2]!.body.body)?.kind, "release");
+  assert.equal((await b.get(4)).claim, undefined);
+});
+
+test("claim label failure still rejects with the label error when the release comment fails too", async () => {
+  const { fn: inner } = liveComments([], { [`POST ${WAPI}/issues/4/labels`]: { status: 500, body: {} } });
+  let posts = 0;
+  const fn = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "POST" && String(input).endsWith("/comments") && ++posts === 2) {
+      return new Response("", { status: 502, statusText: "Bad Gateway" });
+    }
+    return inner(input, init);
+  }) as typeof fetch;
+  await assert.rejects(cboard(fn).claim(4, "build", "runner-1"), /labels failed: 500/);
 });
 
 test("claim on a ticket with a fresh claim rejects and sends no write", async () => {
