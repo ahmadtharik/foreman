@@ -67,6 +67,8 @@ export interface Ticket {
   failedRuns: number;
   /** The commit a passing review tested, until the ticket moves again. */
   passedSha?: string;
+  /** When that pass was recorded; absent on a pass marker written before the time was stored. */
+  passedAt?: Date;
   /** The status a Paused ticket came from. */
   pausedFrom?: Status;
 }

@@ -126,6 +126,16 @@ test("passedSha is the latest passed event, cleared by a later move", () => {
   assert.equal(boardState([formatMove("Ready", "QA", "x"), formatPassed("abc")]).passedSha, "abc");
 });
 
+test("passedAt comes from the latest passed marker's time, and is absent on an older marker or after a move", () => {
+  const t1 = new Date("2026-12-01T10:00:00Z");
+  const t2 = new Date("2026-12-01T11:00:00Z");
+  assert.deepEqual(parseComment(formatPassed("abc", t1)), { kind: "passed", sha: "abc", at: t1 });
+  assert.equal(boardState([formatPassed("abc", t1), formatPassed("def", t2)]).passedAt?.getTime(), t2.getTime());
+  assert.equal(boardState([formatPassed("abc", t1), formatPassed("def")]).passedAt, undefined);
+  assert.equal(boardState([formatPassed("abc", t1), formatMove("QA", "Done", "merged")]).passedAt, undefined);
+  assert.deepEqual(parseComment('<!-- foreman {"kind":"passed","sha":"abc","at":"nope"} -->'), { kind: "passed", sha: "abc" });
+});
+
 test("pausedFrom is set while the latest move went to Paused from a known status", () => {
   assert.equal(boardState([formatMove("QA", "Paused", "limit")]).pausedFrom, "QA");
   assert.equal(

@@ -28,6 +28,8 @@ export interface Settings {
   claimTimeoutMin: number;
   maxDiffLines: number;
   agentTimeoutMin: number;
+  /** Minutes CI may stay pending after a passed review before the ticket goes to Needs human. */
+  ciTimeoutMin: number;
   allowedTools: { build: string[]; review: string[] };
   /** Command that starts the target app with seed data for testing. */
   testStartCommand: string;
@@ -74,6 +76,7 @@ export const DEFAULTS: Omit<Settings, "targetRepo" | "targetPath" | "board" | "t
   claimTimeoutMin: 60,
   maxDiffLines: 600,
   agentTimeoutMin: 45,
+  ciTimeoutMin: 60,
   allowedTools: {
     build: ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git *)", "Bash(npm *)", "Bash(npx *)", "Bash(node *)", "Bash(curl https://api.github.com/*)"],
     review: ["Read", "Glob", "Grep", "Write", "Bash(git *)", "Bash(npm *)", "Bash(npx playwright *)", "Bash(node *)", "Bash(curl https://api.github.com/*)"],
