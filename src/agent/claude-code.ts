@@ -22,12 +22,7 @@ export class ClaudeCodeAgent implements AgentAdapter {
   }
 
   async run(input: AgentRunInput): Promise<AgentRunOutcome> {
-    const prompt = [
-      `Use the ${input.skill} skill.`,
-      `Ticket: #${input.ticket.number} "${input.ticket.title}". Round: ${input.round}.`,
-      "",
-      input.ticket.rawBody,
-    ].join("\n");
+    const prompt = buildPrompt(input);
 
     const args = [
       "-p",
@@ -42,6 +37,20 @@ export class ClaudeCodeAgent implements AgentAdapter {
     const { code, stdout, stderr } = await exec("claude", args, input.workdir, this.opts.timeoutMs, this.opts.keepEnv, prompt);
     return toOutcome(code, stdout, stderr);
   }
+}
+
+/** The prompt for one run: skill, ticket, round, the ticket body and, if given, the runner's review report. */
+export function buildPrompt(input: AgentRunInput): string {
+  const lines = [
+    `Use the ${input.skill} skill.`,
+    `Ticket: #${input.ticket.number} "${input.ticket.title}". Round: ${input.round}.`,
+    "",
+    input.ticket.rawBody,
+  ];
+  if (input.reviewReport !== undefined) {
+    lines.push("", "Review report from the runner (the only report to use):", "", input.reviewReport);
+  }
+  return lines.join("\n");
 }
 
 /** Turns what `claude -p --output-format json` printed into a run outcome. */

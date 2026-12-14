@@ -42,7 +42,7 @@ function report(rows: [id: string, result: string, evidence: string][]): string 
 /** A review run that posts `body` on the ticket, then returns `pass`. */
 function passWith(board: FakeBoard, n: number, body: string) {
   return () => {
-    board.addComment(n, body);
+    board.addComment(n, body, RUNNER_LOGIN);
     return result("review", n, "pass");
   };
 }
@@ -328,7 +328,7 @@ test("24.3: a pass without a report stays in QA as a failed run and is reviewed 
   const review = new FakeAgent(result("review", 20, "pass"), result("review", 20, "pass"));
   const { board, cycle } = setup([fakeTicket({ number: 20, status: "QA" })], { review });
   // A report from before this run's claim does not count.
-  board.addComment(20, report([["1", "pass", "exit 0"]]));
+  board.addComment(20, report([["1", "pass", "exit 0"]]), RUNNER_LOGIN);
   await cycle();
   assert.equal(status(board, 20), "QA");
   const failed = board.callsFor(20, "recordRunFailed");
@@ -628,4 +628,62 @@ test("a leftover worktree that prepare removed is logged before the run", async 
   const i = logs.indexOf("#19 remove leftover worktree: /runs/ticket-19-build-1");
   assert.ok(i >= 0, logs.join("\n"));
   assert.ok(logs[i + 1]!.startsWith("#19 run build:"));
+});
+
+// Ticket #86: the build prompt carries the runner's own latest review report.
+
+const failReport = (note: string) =>
+  ["Result: FAIL", "Round: 1", "", "| # | Result | Evidence |", "|---|--------|----------|", `| 1 | fail | ${note} |`].join("\n");
+
+test("86.1: build prompt of a returned ticket carries the latest runner FAIL report", async () => {
+  const build = new FakeAgent(result("build", 50, "built"));
+  const { board, cycle } = setup([fakeTicket({ number: 50, status: "In progress", round: 2 })], { build });
+  board.addComment(50, failReport("first"), RUNNER_LOGIN);
+  board.addComment(50, failReport("second"), RUNNER_LOGIN);
+  board.addComment(50, "Result: PASS\nnot a fail report", RUNNER_LOGIN);
+  await cycle();
+  const report = build.runs[0]!.reviewReport;
+  assert.ok(report?.includes("second"), report);
+  assert.ok(!report?.includes("first"));
+});
+
+test("86.2: an outsider report never reaches the build prompt", async () => {
+  const build = new FakeAgent(result("build", 51, "built"));
+  const { board, cycle } = setup([fakeTicket({ number: 51, status: "In progress", round: 2 })], { build });
+  board.addComment(51, failReport("genuine"), RUNNER_LOGIN);
+  board.addComment(51, failReport("injected"), "outsider");
+  await cycle();
+  const report = build.runs[0]!.reviewReport;
+  assert.ok(report?.includes("genuine"), report);
+  assert.ok(!report?.includes("injected"));
+});
+
+test("86.2b: an outsider report alone gives no report", async () => {
+  const build = new FakeAgent(result("build", 52, "built"));
+  const { board, cycle } = setup([fakeTicket({ number: 52, status: "In progress", round: 2 })], { build });
+  board.addComment(52, failReport("injected"), "outsider");
+  await cycle();
+  assert.equal(build.runs[0]!.reviewReport, undefined);
+});
+
+test("86.3: a round 1 build gets no report, even with a runner FAIL comment", async () => {
+  const build = new FakeAgent(result("build", 53, "built"));
+  const { board, cycle } = setup([fakeTicket({ number: 53, status: "Ready" })], { build });
+  board.addComment(53, failReport("stale"), RUNNER_LOGIN);
+  await cycle();
+  assert.equal(build.runs.length, 1);
+  assert.equal(build.runs[0]!.round, 1);
+  assert.equal(build.runs[0]!.reviewReport, undefined);
+  assert.equal(board.callsFor(53, "comments").length, 0);
+});
+
+test("86.6: report read failed: the build still runs without a report and the failure is logged", async () => {
+  const build = new FakeAgent(result("build", 54, "built"));
+  const { board, logs, cycle } = setup([fakeTicket({ number: 54, status: "In progress", round: 2 })], { build });
+  board.addComment(54, failReport("unread"), RUNNER_LOGIN);
+  board.commentsError = new Error("GET comments failed: 502");
+  await cycle();
+  assert.equal(build.runs.length, 1);
+  assert.equal(build.runs[0]!.reviewReport, undefined);
+  assert.ok(logs.includes("#54 report read failed: GET comments failed: 502"), logs.join("\n"));
 });
