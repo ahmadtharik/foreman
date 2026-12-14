@@ -11,7 +11,7 @@ export const MAX_FAILED_RUNS = 3;
 /** Wait after the first usage limit with no readable reset time; doubles per usage limit in a row. */
 export const BACKOFF_START_MIN = 30;
 /** The longest backoff wait. */
-export const BACKOFF_MAX_MIN = 300;
+export const BACKOFF_MAX_MIN = 360;
 
 /**
  * When agents may start again after a usage limit. Lives in the runner process only:
