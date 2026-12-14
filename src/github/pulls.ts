@@ -1,11 +1,14 @@
 export type PullState = "open" | "merged" | "closed";
 export type CiStatus = "green" | "red" | "pending";
+/** From GitHub's `mergeable_state`: `clean`, `behind` main, or anything else (dirty, blocked, unknown...). */
+export type UpToDate = "clean" | "behind" | "other";
 
 export interface PullRequest {
   number: number;
   url: string;
   headRef: string;
   headSha: string;
+  /** `closed` is a pull request closed without merging. */
   state: PullState;
   /** Set only on a merged pull request. */
   mergeCommitSha?: string;
@@ -25,10 +28,15 @@ export interface PullFiles {
 
 /** The pull request operations the runner needs. */
 export interface Pulls {
-  /** The ticket's pull request on branch `foreman/ticket-<n>`: newest open, else newest merged, else undefined. */
+  /**
+   * The ticket's pull request on branch `foreman/ticket-<n>`: newest open, else newest merged,
+   * else newest closed unmerged, else undefined.
+   */
   forTicket(ticket: number): Promise<PullRequest | undefined>;
   files(pr: number): Promise<PullFiles>;
   ciStatus(sha: string): Promise<CiStatus>;
+  /** Whether the pull request is up to date with its base, from its `mergeable_state`. */
+  upToDate(pr: number): Promise<UpToDate>;
   squashMerge(pr: number, sha: string): Promise<void>;
 }
 
@@ -141,7 +149,7 @@ export class GitHubPulls implements Pulls {
     const head = encodeURIComponent(`${owner}:foreman/ticket-${ticket}`);
     const url = `${API}/repos/${this.repo}/pulls?head=${head}&state=all&per_page=100`;
     const pulls = (await this.#pages<ApiPull>(url, (p) => p)).map(toPullRequest);
-    return newest(pulls, "open") ?? newest(pulls, "merged");
+    return newest(pulls, "open") ?? newest(pulls, "merged") ?? newest(pulls, "closed");
   }
 
   async files(pr: number): Promise<PullFiles> {
@@ -159,6 +167,12 @@ export class GitHubPulls implements Pulls {
     if (runs.some((r) => r.status === "completed" && r.conclusion !== null && FAILED.has(r.conclusion))) return "red";
     if (runs.some((r) => r.status !== "completed")) return "pending";
     return "green";
+  }
+
+  async upToDate(pr: number): Promise<UpToDate> {
+    const res = await this.#request(`${API}/repos/${this.repo}/pulls/${pr}`);
+    const state = ((await res.json()) as { mergeable_state?: string }).mergeable_state;
+    return state === "clean" || state === "behind" ? state : "other";
   }
 
   async squashMerge(pr: number, sha: string): Promise<void> {

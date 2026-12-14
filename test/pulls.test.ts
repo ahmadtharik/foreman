@@ -48,10 +48,13 @@ const make = (routes: Record<string, Route>, token = "t") => {
   return { pulls: new GitHubPulls({ repo: REPO, token, fetch: f.fn }), calls: f.calls };
 };
 
-test("forTicket prefers open over merged and ignores closed unmerged", async () => {
+// Changed for ticket #87: a closed unmerged pull request is now the last fallback instead of undefined,
+// so the runner can send its ticket to Needs human.
+test("forTicket prefers open over merged over closed unmerged", async () => {
   const { pulls, calls } = make({
     [pullsUrl(3)]: { body: [pull(4, "closed"), pull(5, "closed", true), pull(7, "open")] },
-    [pullsUrl(8)]: { body: [pull(4, "closed")] },
+    [pullsUrl(8)]: { body: [pull(4, "closed"), pull(6, "closed")] },
+    [pullsUrl(9)]: { body: [] },
   });
   const pr = await pulls.forTicket(3);
   assert.equal(pr?.number, 7);
@@ -59,7 +62,10 @@ test("forTicket prefers open over merged and ignores closed unmerged", async () 
   assert.equal(pr?.headRef, "foreman/ticket-3");
   assert.equal(pr?.headSha, "sha7");
   assert.equal(pr?.url, `https://github.com/${REPO}/pull/7`);
-  assert.equal(await pulls.forTicket(8), undefined);
+  const closed = await pulls.forTicket(8);
+  assert.equal(closed?.number, 6);
+  assert.equal(closed?.state, "closed");
+  assert.equal(await pulls.forTicket(9), undefined);
   assert.equal(calls[0]!.headers.Authorization, "Bearer t");
   assert.equal(calls[0]!.headers["User-Agent"], "foreman");
 });
@@ -114,6 +120,23 @@ test("ciStatus applies the green, red and pending rules", async () => {
       [`${API}/commits/abc/check-runs?per_page=100`]: { body: { total_count: runs.length, check_runs: runs } },
     });
     assert.equal(await pulls.ciStatus("abc"), expected, JSON.stringify(runs));
+  }
+});
+
+test("upToDate maps mergeable_state clean, behind and anything else", async () => {
+  const cases: [unknown, string][] = [
+    ["clean", "clean"],
+    ["behind", "behind"],
+    ["dirty", "other"],
+    ["blocked", "other"],
+    ["unknown", "other"],
+    [undefined, "other"],
+  ];
+  for (const [state, expected] of cases) {
+    const { pulls, calls } = make({ [`${API}/pulls/7`]: { body: { number: 7, mergeable_state: state } } });
+    assert.equal(await pulls.upToDate(7), expected, String(state));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.method, "GET");
   }
 });
 

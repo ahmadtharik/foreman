@@ -10,7 +10,7 @@ import {
   formatRunFailed,
 } from "../src/board/comments.ts";
 import type { BoardAdapter } from "../src/board/types.ts";
-import type { CiStatus, PullFiles, PullRequest, Pulls } from "../src/github/pulls.ts";
+import type { CiStatus, PullFiles, PullRequest, Pulls, UpToDate } from "../src/github/pulls.ts";
 import type { PreparedWorktree, Worktrees } from "../src/runner/worktree.ts";
 import { parseTicket } from "../src/ticket.ts";
 import type { Claim, StageName, Status, Ticket } from "../src/types.ts";
@@ -50,6 +50,8 @@ export interface FakeTicketInput {
   claim?: Claim;
   failedRuns?: number;
   passedSha?: string;
+  /** Time stored in the seeded passed marker; none when unset. */
+  passedAt?: Date;
   pausedFrom?: Status;
 }
 
@@ -71,6 +73,7 @@ export function fakeTicket(input: FakeTicketInput): Ticket {
   }
   if (input.claim) t.claim = input.claim;
   if (input.passedSha !== undefined) t.passedSha = input.passedSha;
+  if (input.passedAt !== undefined) t.passedAt = input.passedAt;
   if (input.pausedFrom !== undefined) t.pausedFrom = input.pausedFrom;
   return t;
 }
@@ -162,7 +165,7 @@ export class FakeBoard implements BoardAdapter {
     if (t.round !== 1) bodies.push(formatRound(t.round));
     if (t.claim) bodies.push(formatClaim(t.claim));
     for (let i = 0; i < t.failedRuns; i++) bodies.push(formatRunFailed("seeded"));
-    if (t.passedSha !== undefined) bodies.push(formatPassed(t.passedSha));
+    if (t.passedSha !== undefined) bodies.push(formatPassed(t.passedSha, t.passedAt));
     const list = this.commentLog.get(t.number) ?? [];
     list.unshift(...bodies.map((body) => ({ author: RUNNER_LOGIN, body })));
     this.commentLog.set(t.number, list);
@@ -178,6 +181,8 @@ export class FakeBoard implements BoardAdapter {
     else delete t.claim;
     if (state.passedSha !== undefined) t.passedSha = state.passedSha;
     else delete t.passedSha;
+    if (state.passedAt !== undefined) t.passedAt = state.passedAt;
+    else delete t.passedAt;
     if (state.pausedFrom !== undefined) t.pausedFrom = state.pausedFrom;
     else delete t.pausedFrom;
   }
@@ -291,7 +296,7 @@ export class FakeBoard implements BoardAdapter {
 
   async recordPassed(number: number, sha: string): Promise<void> {
     this.#write("recordPassed", number, sha);
-    this.#post(number, formatPassed(sha));
+    this.#post(number, formatPassed(sha, this.now()));
   }
 
   /** Every comment body, oldest first, whoever wrote it. */
@@ -338,7 +343,7 @@ export class FakeWorktrees implements Worktrees {
 }
 
 export interface PullsCall {
-  method: "forTicket" | "files" | "ciStatus" | "squashMerge";
+  method: "forTicket" | "files" | "ciStatus" | "upToDate" | "squashMerge";
   args: unknown[];
 }
 
@@ -349,6 +354,8 @@ export class FakePulls implements Pulls {
   readonly byTicket = new Map<number, PullRequest>();
   readonly filesByPr = new Map<number, PullFiles>();
   readonly ci = new Map<string, CiStatus>();
+  /** What `upToDate` returns, by pull request number; default `clean`. */
+  readonly upToDateByPr = new Map<number, UpToDate>();
   /** When set, `squashMerge` rejects with it. */
   mergeError?: Error;
 
@@ -393,6 +400,11 @@ export class FakePulls implements Pulls {
   async ciStatus(sha: string): Promise<CiStatus> {
     this.calls.push({ method: "ciStatus", args: [sha] });
     return this.ci.get(sha) ?? "pending";
+  }
+
+  async upToDate(pr: number): Promise<UpToDate> {
+    this.calls.push({ method: "upToDate", args: [pr] });
+    return this.upToDateByPr.get(pr) ?? "clean";
   }
 
   async squashMerge(pr: number, sha: string): Promise<void> {

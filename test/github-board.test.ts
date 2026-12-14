@@ -597,7 +597,8 @@ test("create returns failedRuns 0", async () => {
 
 test("recordRunFailed and recordPassed each post exactly one parseable comment", async () => {
   const { fn, calls } = fakeFetch({ [`POST ${API}/issues/5/comments`]: { status: 201, body: {} } });
-  const b = board(fn);
+  const at = new Date("2026-12-01T09:00:00Z");
+  const b = new GitHubBoard({ repo: REPO, token: "t0ken", claimTimeoutMin: 30, fetch: fn, now: () => at });
   await b.recordRunFailed(5, "crash");
   await b.recordPassed(5, "abc");
   assert.equal(calls.length, 2);
@@ -606,7 +607,8 @@ test("recordRunFailed and recordPassed each post exactly one parseable comment",
     [`POST ${API}/issues/5/comments`, `POST ${API}/issues/5/comments`],
   );
   assert.deepEqual(parseComment(calls[0]!.body.body), { kind: "run-failed", reason: "crash" });
-  assert.deepEqual(parseComment(calls[1]!.body.body), { kind: "passed", sha: "abc" });
+  // The pass carries the board clock's time, so the runner can time out CI pending from it (ticket #87).
+  assert.deepEqual(parseComment(calls[1]!.body.body), { kind: "passed", sha: "abc", at });
 });
 
 test("board state and evidence come only from the token's own comments", async () => {

@@ -11,7 +11,7 @@ export type BoardEvent =
   | { kind: "release"; reason: string }
   | { kind: "round"; round: number }
   | { kind: "run-failed"; reason: string }
-  | { kind: "passed"; sha: string };
+  | { kind: "passed"; sha: string; at?: Date };
 
 const STAGES: readonly StageName[] = ["build", "review"];
 const MARKER = /<!-- foreman (.*?) -->/gs;
@@ -49,9 +49,10 @@ export function formatRunFailed(reason: string): string {
   return `Run failed: ${reason}\n${marker({ kind: "run-failed", reason })}`;
 }
 
-/** A passed review, with the commit it tested. */
-export function formatPassed(sha: string): string {
-  return `Review passed on ${sha}; waiting to merge.\n${marker({ kind: "passed", sha })}`;
+/** A passed review, with the commit it tested and, when given, when it was recorded. */
+export function formatPassed(sha: string, at?: Date): string {
+  const data = at ? { kind: "passed", sha, at: at.toISOString() } : { kind: "passed", sha };
+  return `Review passed on ${sha}; waiting to merge.\n${marker(data)}`;
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -93,8 +94,12 @@ export function parseComment(body: string): BoardEvent | undefined {
         : undefined;
     case "run-failed":
       return isString(d.reason) && d.reason !== "" ? { kind: "run-failed", reason: d.reason } : undefined;
-    case "passed":
-      return isString(d.sha) && d.sha !== "" ? { kind: "passed", sha: d.sha } : undefined;
+    case "passed": {
+      if (!isString(d.sha) || d.sha === "") return undefined;
+      // An older marker has no time; an unreadable one is dropped, the sha still counts.
+      const at = isString(d.at) ? new Date(d.at) : undefined;
+      return at && !Number.isNaN(at.getTime()) ? { kind: "passed", sha: d.sha, at } : { kind: "passed", sha: d.sha };
+    }
     default:
       return undefined;
   }
@@ -107,6 +112,8 @@ export interface BoardState {
   failedRuns: number;
   /** Sha of the latest passed review since the latest move. */
   passedSha?: string;
+  /** Time of that passed review, when its marker has one. */
+  passedAt?: Date;
   /** The status before the latest move, when that move went to Paused from a known status. */
   pausedFrom?: Status;
 }
@@ -117,6 +124,7 @@ export function boardState(bodies: string[]): BoardState {
   let claim: Claim | undefined;
   let failedRuns = 0;
   let passedSha: string | undefined;
+  let passedAt: Date | undefined;
   let pausedFrom: Status | undefined;
   for (const body of bodies) {
     const event = parseComment(body);
@@ -124,15 +132,19 @@ export function boardState(bodies: string[]): BoardState {
     else if (event?.kind === "claim") claim = { by: event.by, stage: event.stage, at: event.at };
     else if (event?.kind === "release") claim = undefined;
     else if (event?.kind === "run-failed") failedRuns++;
-    else if (event?.kind === "passed") passedSha = event.sha;
-    else if (event?.kind === "move") {
+    else if (event?.kind === "passed") {
+      passedSha = event.sha;
+      passedAt = event.at;
+    } else if (event?.kind === "move") {
       failedRuns = 0;
       passedSha = undefined;
+      passedAt = undefined;
       pausedFrom = event.to === "Paused" && event.from !== null ? event.from : undefined;
     }
   }
   const state: BoardState = { round, claim, failedRuns };
   if (passedSha !== undefined) state.passedSha = passedSha;
+  if (passedAt !== undefined) state.passedAt = passedAt;
   if (pausedFrom !== undefined) state.pausedFrom = pausedFrom;
   return state;
 }

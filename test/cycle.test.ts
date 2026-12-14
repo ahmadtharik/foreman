@@ -365,13 +365,11 @@ test("24.4b: a pass missing evidence for one case names it", async () => {
 
 test("24.5: a passed ticket merges at the recorded sha only when CI is green", async () => {
   const { board, pulls, cycle } = setup([fakeTicket({ number: 22, status: "QA", passedSha: "abc" })]);
-  pulls.open(22, 30);
-  for (const ci of ["pending", "red"] as const) {
-    pulls.ci.set("abc", ci);
-    await cycle();
-    assert.equal(pulls.merges.length, 0, ci);
-    assert.equal(status(board, 22), "QA", ci);
-  }
+  pulls.open(22, 30).headSha = "abc";
+  pulls.ci.set("abc", "pending");
+  await cycle();
+  assert.equal(pulls.merges.length, 0);
+  assert.equal(status(board, 22), "QA");
   pulls.ci.set("abc", "green");
   await cycle();
   assert.deepEqual(pulls.merges, [[30, "abc"]]);
@@ -379,14 +377,120 @@ test("24.5: a passed ticket merges at the recorded sha only when CI is green", a
   assert.equal(lastMoveReason(board, 22), "merged #30 at abc");
 });
 
-test("24.5b: a rejected merge is logged and the ticket stays in QA", async () => {
+// Rewritten on purpose for ticket #87: a rejected merge used to leave the ticket waiting in QA forever.
+test("24.5b: a rejected merge is logged and the ticket goes to Needs human with the reason", async () => {
   const { board, pulls, logs, cycle } = setup([fakeTicket({ number: 22, status: "QA", passedSha: "abc" })]);
-  pulls.open(22, 30);
+  pulls.open(22, 30).headSha = "abc";
   pulls.ci.set("abc", "green");
   pulls.mergeError = new Error("405 head moved");
   await cycle();
-  assert.equal(status(board, 22), "QA");
+  assert.equal(pulls.merges.length, 1);
+  assert.equal(status(board, 22), "Needs human");
+  assert.equal(lastMoveReason(board, 22), "merge rejected: 405 head moved");
   assert.ok(logs.includes("#22 merge failed: 405 head moved"), logs.join("\n"));
+});
+
+// Ticket #87: a passed ticket merges or goes to Needs human, never waits forever.
+
+/** A QA ticket #40 passed on "abc" 10 minutes ago, with open pull request #50 at `headSha`. */
+function passedSetup(opts: { headSha?: string; passedMinutesAgo?: number; settings?: Settings } = {}) {
+  const ticket = fakeTicket({ number: 40, status: "QA", passedSha: "abc", passedAt: minutesAgo(opts.passedMinutesAgo ?? 10) });
+  const s = setup([ticket], opts.settings ? { settings: opts.settings } : {});
+  s.pulls.open(40, 50).headSha = opts.headSha ?? "abc";
+  return s;
+}
+
+const neverMerged = (pulls: FakePulls) => assert.equal(pulls.merges.length, 0);
+
+test("87.1: CI red moves the ticket to Needs human and never merges", async () => {
+  const { board, pulls, cycle } = passedSetup();
+  pulls.ci.set("abc", "red");
+  await cycle();
+  neverMerged(pulls);
+  assert.equal(status(board, 40), "Needs human");
+  assert.equal(lastMoveReason(board, 40), "CI red on abc");
+});
+
+test("87.2: a PR head moved after the review goes to Needs human without checking CI or merging", async () => {
+  const { board, pulls, cycle } = passedSetup({ headSha: "def" });
+  pulls.ci.set("abc", "green");
+  await cycle();
+  neverMerged(pulls);
+  assert.equal(pulls.calls.filter((c) => c.method === "ciStatus").length, 0);
+  assert.equal(status(board, 40), "Needs human");
+  assert.equal(lastMoveReason(board, 40), "PR head moved after the review");
+});
+
+test("87.3: a pull request closed unmerged goes to Needs human", async () => {
+  const { board, pulls, cycle } = passedSetup();
+  pulls.byTicket.get(40)!.state = "closed";
+  pulls.ci.set("abc", "green");
+  await cycle();
+  neverMerged(pulls);
+  assert.equal(status(board, 40), "Needs human");
+  assert.equal(lastMoveReason(board, 40), "pull request closed without merging");
+});
+
+test("87.4: CI pending too long goes to Needs human after ciTimeoutMin; before that it only waits", async () => {
+  const cfg = { ...settings, ciTimeoutMin: 30 };
+  const early = passedSetup({ passedMinutesAgo: 29, settings: cfg });
+  await early.cycle();
+  assert.equal(status(early.board, 40), "QA");
+  assert.equal(early.board.callsFor(40, "move").length, 0);
+  assert.ok(early.logs.includes("#40 waiting: CI pending on abc"), early.logs.join("\n"));
+
+  const late = passedSetup({ passedMinutesAgo: 31, settings: cfg });
+  await late.cycle();
+  neverMerged(late.pulls);
+  assert.equal(status(late.board, 40), "Needs human");
+  assert.equal(lastMoveReason(late.board, 40), "CI pending for more than 30 min");
+});
+
+test("87.4b: CI pending too long counts from the time the runner recorded the pass", async () => {
+  const review = new FakeAgent();
+  const { board, pulls, cycle } = setup([fakeTicket({ number: 41, status: "QA" })], { review });
+  pulls.open(41, 51).headSha = "abc123";
+  review.queue.push(passWith(board, 41, report([["1", "pass", "exit 0"]])));
+  await cycle();
+  assert.equal(board.tickets.get(41)!.passedAt?.toISOString(), NOW.toISOString());
+});
+
+test("87.5: a pull request behind main waits, is not merged and not moved", async () => {
+  const { board, pulls, logs, cycle } = passedSetup();
+  pulls.ci.set("abc", "green");
+  pulls.upToDateByPr.set(50, "behind");
+  await cycle();
+  neverMerged(pulls);
+  assert.equal(status(board, 40), "QA");
+  assert.equal(board.callsFor(40, "move").length, 0);
+  assert.ok(logs.includes("#40 waiting: behind main, waiting for the branch update and CI"), logs.join("\n"));
+});
+
+test("87.6: a pull request that is neither clean nor behind waits and is not merged", async () => {
+  const { board, pulls, logs, cycle } = passedSetup();
+  pulls.ci.set("abc", "green");
+  pulls.upToDateByPr.set(50, "other");
+  await cycle();
+  neverMerged(pulls);
+  assert.equal(status(board, 40), "QA");
+  assert.ok(logs.includes("#40 waiting: #50 is not mergeable yet"), logs.join("\n"));
+});
+
+test("87.7: supervised mode still only waits for a human on red CI or a moved head", async () => {
+  const { board, pulls, logs, cycle } = passedSetup({ headSha: "def", settings: { ...settings, autonomy: "supervised" } });
+  pulls.ci.set("abc", "red");
+  await cycle();
+  neverMerged(pulls);
+  assert.equal(status(board, 40), "QA");
+  assert.ok(logs.includes("#40 waiting: for a human to merge"), logs.join("\n"));
+});
+
+test("87.8: dry run logs would move Needs human and writes nothing", async () => {
+  const { board, pulls, logs, cycle } = passedSetup();
+  pulls.ci.set("abc", "red");
+  await cycle({ dryRun: true });
+  assert.equal(board.writes.length, 0);
+  assert.ok(logs.includes("#40 would move Needs human: CI red on abc"), logs.join("\n"));
 });
 
 test("24.5c: dry run logs would merge or the waiting line and writes nothing", async () => {
@@ -394,8 +498,8 @@ test("24.5c: dry run logs would merge or the waiting line and writes nothing", a
     fakeTicket({ number: 22, status: "QA", passedSha: "abc" }),
     fakeTicket({ number: 23, status: "QA", passedSha: "def" }),
   ]);
-  pulls.open(22, 30);
-  pulls.open(23, 31);
+  pulls.open(22, 30).headSha = "abc";
+  pulls.open(23, 31).headSha = "def";
   pulls.ci.set("abc", "green");
   await cycle({ dryRun: true });
   assert.equal(board.writes.length, 0);
@@ -455,7 +559,7 @@ test("24.9: a new runner carries a recorded pass on to the merge from the board 
   const build = new FakeAgent();
   const review = new FakeAgent();
   const { board, pulls, cycle } = setup([fakeTicket({ number: 26, status: "QA", passedSha: "def" })], { build, review });
-  pulls.open(26, 36);
+  pulls.open(26, 36).headSha = "def";
   pulls.ci.set("def", "green");
   await cycle({ runnerId: "fresh-runner" });
   assert.deepEqual(pulls.merges, [[36, "def"]]);
@@ -467,7 +571,7 @@ test("24.9: a new runner carries a recorded pass on to the merge from the board 
 
 test("48.1: a runner squash merge ends Done with the issue closed", async () => {
   const { board, pulls, cycle } = setup([fakeTicket({ number: 27, status: "QA", passedSha: "abc" })]);
-  pulls.open(27, 37);
+  pulls.open(27, 37).headSha = "abc";
   pulls.ci.set("abc", "green");
   await cycle();
   assert.deepEqual(pulls.merges, [[37, "abc"]]);
@@ -490,7 +594,7 @@ test("48.2: a human merge in supervised mode ends Done with the issue closed", a
 
 test("48.3: a failed close is logged and the next cycle closes the issue without merging again", async () => {
   const { board, pulls, logs, cycle } = setup([fakeTicket({ number: 29, status: "QA", passedSha: "abc" })]);
-  pulls.open(29, 39);
+  pulls.open(29, 39).headSha = "abc";
   pulls.ci.set("abc", "green");
   board.closeError = new Error("502 Bad Gateway");
   await cycle();

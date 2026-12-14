@@ -159,11 +159,12 @@ export class GitHubBoard implements BoardAdapter {
   }
 
   async #toTicket(issue: Issue, status: Status): Promise<Ticket> {
-    const { round, claim, failedRuns, passedSha, pausedFrom } = await this.#state(issue.number);
+    const { round, claim, failedRuns, passedSha, passedAt, pausedFrom } = await this.#state(issue.number);
     const ticket = withBody(issue, status, round);
     ticket.failedRuns = failedRuns;
     if (claim) ticket.claim = claim;
     if (passedSha !== undefined) ticket.passedSha = passedSha;
+    if (passedAt !== undefined) ticket.passedAt = passedAt;
     if (pausedFrom !== undefined) ticket.pausedFrom = pausedFrom;
     return ticket;
   }
@@ -274,7 +275,7 @@ export class GitHubBoard implements BoardAdapter {
   }
 
   async recordPassed(number: number, sha: string): Promise<void> {
-    await this.#postComment(number, formatPassed(sha));
+    await this.#postComment(number, formatPassed(sha, this.#now()));
   }
 
   /** Every own comment body across `Link` pages, oldest first. */

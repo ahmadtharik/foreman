@@ -8,5 +8,6 @@
   "claimTimeoutMin": 60,
   "maxDiffLines": 600,
   "agentTimeoutMin": 45,
+  "ciTimeoutMin": 60,
   "testStartCommand": "npm run start:test"
 }
