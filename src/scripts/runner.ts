@@ -14,6 +14,7 @@ import { runCycle, UsageBackoff, type CycleDeps, type CycleLog } from "../runner
 import { acquireLock, type Lock } from "../runner/lock.ts";
 import { checkPush, PUSH_FIX } from "../runner/push-check.ts";
 import { createLog } from "../runner/log.ts";
+import { makeScrub } from "../runner/scrub.ts";
 import { GitWorktrees } from "../runner/worktree.ts";
 
 const token = process.env.FOREMAN_GITHUB_TOKEN;
@@ -21,8 +22,11 @@ if (!token) {
   console.error("FOREMAN_GITHUB_TOKEN is not set");
   process.exit(1);
 }
+// Agents get their own token (agentEnv passes it as FOREMAN_GITHUB_TOKEN), never the runner's.
+const agentToken = process.env.FOREMAN_AGENT_TOKEN ?? "";
+const secrets = [token, agentToken];
 const dryRun = process.argv.includes("--dry-run");
-const redact = (s: string) => s.split(token).join("***");
+const redact = makeScrub(secrets);
 
 let settings: Settings;
 try {
@@ -31,18 +35,18 @@ try {
   console.error((e as Error).message);
   process.exit(1);
 }
-const writeLog = createLog({ dir: path.resolve("logs"), secrets: [token] });
+const writeLog = createLog({ dir: path.resolve("logs"), secrets });
 let logged = 0;
 const log: CycleLog = (ticket, action, reason) => {
   logged++;
   writeLog(ticket, action, reason);
 };
 
-// Agents keep only the repo token; agentEnv strips any API key. Each run's output is saved, token redacted.
+// agentEnv passes only allow-listed variables and the agent token. Each run's output is saved, tokens redacted.
 const agent = (tools: string[]) =>
   withTranscripts(
-    new ClaudeCodeAgent({ allowedTools: tools, keepEnv: ["FOREMAN_GITHUB_TOKEN"], timeoutMs: settings.agentTimeoutMin * 60_000 }),
-    { dir: path.resolve("runs/transcripts"), secrets: [token], log },
+    new ClaudeCodeAgent({ allowedTools: tools, timeoutMs: settings.agentTimeoutMin * 60_000 }),
+    { dir: path.resolve("runs/transcripts"), secrets, log },
   );
 
 const deps: CycleDeps = {
@@ -60,7 +64,7 @@ const deps: CycleDeps = {
   now: () => new Date(),
   log,
   dryRun,
-  secrets: [token],
+  secrets,
   backoff: new UsageBackoff(),
 };
 
@@ -81,7 +85,7 @@ if (dryRun) {
 // An expired login would fail every run; refuse to start instead.
 let loginOk = false;
 try {
-  const status = await exec("claude", ["auth", "status"], process.cwd(), 30_000, ["FOREMAN_GITHUB_TOKEN"]);
+  const status = await exec("claude", ["auth", "status"], process.cwd(), 30_000);
   loginOk = loginUsable(status.code, status.stdout, new Date());
 } catch {
   /* claude could not start, e.g. not on PATH */
@@ -120,6 +124,7 @@ log(
   `runner ${deps.runnerId} on ${settings.targetRepo}, every ${settings.pollIntervalSec}s, target ${path.resolve(settings.targetPath)}; ` +
     `build tools: ${settings.allowedTools.build.join(", ")}; review tools: ${settings.allowedTools.review.join(", ")}`,
 );
+if (!agentToken) log(null, "no agent token", "FOREMAN_AGENT_TOKEN is not set, so agents get no GitHub token");
 for (;;) {
   try {
     await runCycle(deps);
