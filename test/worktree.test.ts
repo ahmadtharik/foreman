@@ -53,12 +53,15 @@ test("build with no remote branch starts a new branch at origin/main", async () 
       ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/foreman/ticket-3"],
       ["worktree", "list", "--porcelain"],
       ["worktree", "add", "-B", "foreman/ticket-3", r.path, "origin/main"],
+      // The fake answers every --verify with 1 here, so main has no .claude/ to check out.
+      ["rev-parse", "--verify", "--quiet", "origin/main:.claude"],
+      ["diff", "--name-only", "--diff-filter=D", "HEAD", "origin/main", "--", ".claude"],
       ["rev-parse", "HEAD"],
     ],
   );
   assert.deepEqual(
     calls.map((c) => c.cwd),
-    [REPO, REPO, REPO, REPO, REPO, r.path],
+    [REPO, REPO, REPO, REPO, REPO, r.path, r.path, r.path],
   );
 });
 
@@ -69,7 +72,44 @@ test("build with a remote branch continues it at its remote tip and merges origi
   assert.equal(r.headSha, "def456");
   assert.deepEqual(calls[4]!.args, ["worktree", "add", "-B", "foreman/ticket-4", r.path, "origin/foreman/ticket-4"]);
   assert.deepEqual(calls[5], { args: ["merge", "--no-edit", "origin/main"], cwd: r.path });
-  assert.deepEqual(calls[6], { args: ["rev-parse", "HEAD"], cwd: r.path });
+  assert.deepEqual(calls.at(-1), { args: ["rev-parse", "HEAD"], cwd: r.path });
+});
+
+// Ticket #92: builds and reviews run with origin/main's skills, not the branch's.
+
+/** Fake git where main has `.claude/` and the branch adds `.claude/skills/x/SKILL.md`. */
+function skillsGit() {
+  return fakeGit((args) => {
+    if (args[0] === "diff") return { stdout: ".claude/skills/x/SKILL.md\n" };
+    if (isHead(args)) return { stdout: "abc\n" };
+    return {};
+  });
+}
+
+for (const stage of ["review", "build"] as const) {
+  test(`skills from main: a ${stage} worktree gets origin/main's .claude/ and loses branch-only files`, async () => {
+    const { git, calls } = skillsGit();
+    const r = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(7, stage);
+
+    const inWt = calls.filter((c) => c.cwd === r.path).map((c) => c.args);
+    const checkout = inWt.findIndex((a) => a.join(" ") === "checkout origin/main -- .claude");
+    assert.ok(checkout >= 0, JSON.stringify(inWt));
+    assert.deepEqual(inWt.slice(checkout + 1), [
+      ["diff", "--name-only", "--diff-filter=D", "HEAD", "origin/main", "--", ".claude"],
+      ["rm", "-q", "-f", "--", ".claude/skills/x/SKILL.md"],
+      ["rev-parse", "HEAD"],
+    ]);
+    // After a build's merge, so the merge cannot undo it.
+    if (stage === "build") assert.ok(inWt.findIndex((a) => a[0] === "merge") < checkout);
+  });
+}
+
+test("skills from main: a failed checkout removes the new worktree and rejects", async () => {
+  const { git, calls } = fakeGit((args) => (args[0] === "checkout" ? { code: 1, stderr: "error: boom\n" } : {}));
+  const err = await new GitWorktrees({ repoPath: REPO, root: ROOT, git }).prepare(7, "review").catch((e) => e);
+
+  assert.match(err.message, /git checkout origin\/main -- .claude failed \(exit 1\): error: boom/);
+  assert.deepEqual(calls.at(-1)!.args.slice(0, 3), ["worktree", "remove", "--force"]);
 });
 
 const isMerge = (args: string[]) => args[0] === "merge" && args[1] === "--no-edit";

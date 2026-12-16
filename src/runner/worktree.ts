@@ -85,6 +85,7 @@ export class GitWorktrees implements Worktrees {
     // From here on a failure must not leave the new worktree behind.
     try {
       if (stage === "build" && remoteExists) await this.mergeMain(branch, wtPath);
+      await this.skillsFromMain(wtPath);
       const headSha = (await this.run(["rev-parse", "HEAD"], wtPath)).stdout.trim();
       return { path: wtPath, branch, headSha, removed };
     } catch (e) {
@@ -146,6 +147,22 @@ export class GitWorktrees implements Worktrees {
       throw new MergeConflictError(`merge conflict with main on ${branch}`);
     }
     throw new Error(`git ${args.join(" ")} failed (exit ${r.code}): ${r.stderr.trim()}`);
+  }
+
+  /**
+   * Makes the worktree's `.claude/` equal to origin/main's, so a branch cannot change the
+   * skills that build or review it. Files under `.claude/` that only the branch has are
+   * removed. The change is left uncommitted.
+   */
+  private async skillsFromMain(wtPath: string): Promise<void> {
+    // A repo whose main has no `.claude/` has nothing to check out; checkout would fail.
+    const onMain = await this.git(["rev-parse", "--verify", "--quiet", "origin/main:.claude"], wtPath);
+    if (onMain.code === 0) await this.run(["checkout", "origin/main", "--", ".claude"], wtPath);
+    // Files on HEAD but not on origin/main: deleted when going from HEAD to main.
+    const extra = (await this.run(["diff", "--name-only", "--diff-filter=D", "HEAD", "origin/main", "--", ".claude"], wtPath)).stdout
+      .split(/\r?\n/)
+      .filter((f) => f !== "");
+    if (extra.length) await this.run(["rm", "-q", "-f", "--", ...extra], wtPath);
   }
 
   private async refExists(ref: string): Promise<boolean> {
