@@ -26,6 +26,9 @@ function result(stage: StageName, ticket: number, kind: ResultKind, reason?: str
   return r;
 }
 
+/** Evidence in the form a `check` row needs: the command, then a quoted output line. */
+const OK_EVIDENCE = "`npm test` printed `# fail 0`";
+
 /** A reviewer report: `Result: PASS`, then one row per [id, result, evidence]. */
 function report(rows: [id: string, result: string, evidence: string][]): string {
   return [
@@ -166,7 +169,7 @@ for (const [stage, from, kind, to] of [
   test(`4: ${stage} ${kind} ends in ${to} with no round added`, async () => {
     const agent = new FakeAgent();
     const { board, worktrees, pulls, cycle } = setup([fakeTicket({ number: 20, status: from })], { [stage]: agent });
-    if (kind === "pass") agent.queue.push(passWith(board, 20, report([["1", "pass", "exit 0"]])));
+    if (kind === "pass") agent.queue.push(passWith(board, 20, report([["1", "pass", OK_EVIDENCE]])));
     else agent.queue.push(result(stage, 20, kind, kind === "built" ? undefined : "why"));
     pulls.open(20, 50, { paths: ["src/x.ts"], changedLines: 10 });
     await cycle();
@@ -497,7 +500,7 @@ test("24.3: a pass without a report stays in QA as a failed run and is reviewed 
   const review = new FakeAgent(result("review", 20, "pass"), result("review", 20, "pass"));
   const { board, cycle } = setup([fakeTicket({ number: 20, status: "QA" })], { review });
   // A report from before this run's claim does not count.
-  board.addComment(20, report([["1", "pass", "exit 0"]]), RUNNER_LOGIN);
+  board.addComment(20, report([["1", "pass", OK_EVIDENCE]]), RUNNER_LOGIN);
   await cycle();
   assert.equal(status(board, 20), "QA");
   const failed = board.callsFor(20, "recordRunFailed");
@@ -515,7 +518,7 @@ test("24.4: a pass with full evidence records the tested sha and does not merge 
   worktrees.headSha = "abc";
   pulls.open(21, 31);
   pulls.ci.set("abc", "green");
-  review.queue.push(passWith(board, 21, report([["1", "pass", "exit 0"], ["2", "pass", "screenshot.png"]])));
+  review.queue.push(passWith(board, 21, report([["1", "pass", OK_EVIDENCE], ["2", "pass", OK_EVIDENCE]])));
   await cycle();
   assert.deepEqual(board.callsFor(21, "recordPassed").map((c) => c.args), [["abc"]]);
   assert.equal(status(board, 21), "QA");
@@ -526,7 +529,7 @@ test("24.4: a pass with full evidence records the tested sha and does not merge 
 test("24.4b: a pass missing evidence for one case names it", async () => {
   const review = new FakeAgent();
   const { board, cycle } = setup([fakeTicket({ number: 21, status: "QA", cases: ["1", "2"] })], { review });
-  review.queue.push(passWith(board, 21, report([["1", "pass", "exit 0"], ["2", "pass", "n/a"]])));
+  review.queue.push(passWith(board, 21, report([["1", "pass", OK_EVIDENCE], ["2", "pass", "n/a"]])));
   await cycle();
   assert.deepEqual(board.callsFor(21, "recordRunFailed")[0]!.args, ["pass rejected: no evidence for test case 2"]);
   assert.equal(board.callsFor(21, "recordPassed").length, 0);
@@ -619,7 +622,7 @@ test("87.4b: CI pending too long counts from the time the runner recorded the pa
   const review = new FakeAgent();
   const { board, pulls, cycle } = setup([fakeTicket({ number: 41, status: "QA" })], { review });
   pulls.open(41, 51).headSha = "abc123";
-  review.queue.push(passWith(board, 41, report([["1", "pass", "exit 0"]])));
+  review.queue.push(passWith(board, 41, report([["1", "pass", OK_EVIDENCE]])));
   await cycle();
   assert.equal(board.tickets.get(41)!.passedAt?.toISOString(), NOW.toISOString());
 });
@@ -796,7 +799,8 @@ test("a leftover worktree that prepare removed is logged before the run", async 
   await cycle();
   const i = logs.indexOf("#19 remove leftover worktree: /runs/ticket-19-build-1");
   assert.ok(i >= 0, logs.join("\n"));
-  assert.ok(logs[i + 1]!.startsWith("#19 run build:"));
+  assert.equal(logs[i + 1], "#19 skills from origin/main: /runs/ticket-19-build");
+  assert.ok(logs[i + 2]!.startsWith("#19 run build:"));
 });
 
 // Ticket #86: the build prompt carries the runner's own latest review report.
