@@ -7,7 +7,7 @@ const MIN_ENCODED = 8;
 function forms(secret: string): string[] {
   if (secret.length < MIN_ENCODED) return [secret];
   const b64 = Buffer.from(secret).toString("base64");
-  return [secret, encodeURIComponent(secret), b64, b64.replace(/=+$/, "")];
+  return [secret, encodeURIComponent(secret), b64];
 }
 
 export function makeScrub(secrets: string[]): (s: string) => string {
