@@ -121,7 +121,7 @@ export class FakeBoard implements BoardAdapter {
   readonly now: () => Date;
   /** Tickets whose initial state fields are already turned into runner comments. */
   readonly #seeded = new Set<number>();
-  #failure?: { method: BoardWrite; steps: number };
+  #failure?: { method: BoardWrite; steps: number; times: number };
 
   constructor(tickets: Ticket[], opts: { claimTimeoutMin?: number; now?: () => Date } = {}) {
     for (const t of tickets) this.tickets.set(t.number, t);
@@ -137,9 +137,9 @@ export class FakeBoard implements BoardAdapter {
     return this.calls.filter((c) => c.number === number && (!method || c.method === method));
   }
 
-  /** `method` throws `Error("fake failure")` once, after `steps` further successful board writes. */
-  failAfter(method: BoardWrite, steps: number): void {
-    this.#failure = { method, steps };
+  /** `method` throws `Error("fake failure")` on its next `times` calls (default once), after `steps` further successful board writes. */
+  failAfter(method: BoardWrite, steps: number, times = 1): void {
+    this.#failure = { method, steps, times };
   }
 
   /** The open or closed ticket, with its state rebuilt from comments. */
@@ -209,7 +209,7 @@ export class FakeBoard implements BoardAdapter {
     this.#record(method, number, ...args);
     const f = this.#failure;
     if (f?.method === method && f.steps === 0) {
-      this.#failure = undefined;
+      if (--f.times === 0) this.#failure = undefined;
       throw new Error("fake failure");
     }
   }

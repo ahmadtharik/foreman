@@ -57,7 +57,8 @@ function setup(tickets: Ticket[], opts: { build?: FakeAgent; review?: FakeAgent;
   const pulls = new FakePulls();
   const logs: string[] = [];
   const backoff = new UsageBackoff();
-  const cycle = (extra: { dryRun?: boolean; runnerId?: string; at?: Date } = {}) =>
+  const prepareFailures = new Map<number, number>();
+  const cycle =(extra: { dryRun?: boolean; runnerId?: string; at?: Date } = {}) =>
     runCycle({
       board,
       agents: { build, review },
@@ -70,6 +71,8 @@ function setup(tickets: Ticket[], opts: { build?: FakeAgent; review?: FakeAgent;
       dryRun: extra.dryRun,
       secrets: opts.secrets,
       backoff,
+      prepareFailures,
+      retryDelayMs: 0,
     });
   return { board, build, review, worktrees, pulls, logs, backoff, cycle };
 }
@@ -350,18 +353,92 @@ test("7c: a merge conflict from prepare moves the ticket to Needs human with no 
   assert.ok(logs.some((l) => l.startsWith("#16 move Needs human: merge conflict with main")));
 });
 
-test("7d: any other prepare error is a failed run and leaves the status alone", async () => {
-  const { board, build, worktrees, cycle } = setup([fakeTicket({ number: 17, status: "In progress", failedRuns: 1 })]);
+// Rewritten on purpose for ticket #91: a single prepare error used to be a failed run. It is
+// usually git or the network, so now it is retried next cycle; only 3 in a row count (see "prepare failed").
+test("7d: any other prepare error is not a failed run and leaves the status alone", async () => {
+  const { board, build, worktrees, logs, cycle } = setup([fakeTicket({ number: 17, status: "In progress", failedRuns: 1 })]);
   worktrees.prepare = async () => {
     throw new Error("git fetch origin failed (exit 128): could not read from remote");
   };
   await cycle();
   assert.equal(status(board, 17), "In progress");
   assert.equal(board.callsFor(17, "move").length, 0);
-  assert.equal(board.callsFor(17, "recordRunFailed").length, 1);
-  assert.equal(board.tickets.get(17)!.failedRuns, 2);
+  assert.equal(board.callsFor(17, "recordRunFailed").length, 0);
+  assert.equal(board.tickets.get(17)!.failedRuns, 1);
   assert.equal(build.runs.length, 0);
   assert.equal(board.tickets.get(17)!.claim, undefined);
+  assert.ok(logs.includes("#17 prepare failed: git fetch origin failed (exit 128): could not read from remote (1 in a row)"), logs.join("\n"));
+});
+
+test("prepare failed: two in a row record no failed run; the third records one; a good prepare resets the count", async () => {
+  const build = new FakeAgent();
+  build.fallback = () => result("build", 17, "blocked", "why");
+  const { board, worktrees, logs, cycle } = setup([fakeTicket({ number: 17, status: "In progress" })], { build });
+  const realPrepare = worktrees.prepare.bind(worktrees);
+  let failing = true;
+  worktrees.prepare = async (n, stage) => {
+    if (failing) throw new Error("git fetch origin timed out after 120s");
+    return realPrepare(n, stage);
+  };
+  await cycle();
+  await cycle();
+  assert.equal(board.callsFor(17, "recordRunFailed").length, 0);
+  assert.equal(logs.filter((l) => l.startsWith("#17 prepare failed: git fetch origin timed out")).length, 2);
+  assert.equal(build.runs.length, 0);
+
+  await cycle();
+  assert.equal(board.callsFor(17, "recordRunFailed").length, 1);
+  assert.match(board.callsFor(17, "recordRunFailed")[0]!.args[0] as string, /prepare failed 3 times in a row: git fetch origin timed out/);
+  assert.equal(board.tickets.get(17)!.failedRuns, 1);
+  assert.equal(status(board, 17), "In progress");
+
+  // The count starts again: one more error records nothing, then a good prepare clears it.
+  await cycle();
+  assert.equal(board.callsFor(17, "recordRunFailed").length, 1);
+  failing = false;
+  await cycle();
+  assert.equal(build.runs.length, 1);
+});
+
+test("result lost: a move that fails once is retried and the ticket ends moved", async () => {
+  const build = new FakeAgent(result("build", 21, "blocked", "why"));
+  const { board, logs, cycle } = setup([fakeTicket({ number: 21, status: "In progress" })], { build });
+  board.failAfter("move", 0);
+  await cycle();
+  assert.equal(status(board, 21), "Needs human");
+  assert.equal(board.callsFor(21, "move").length, 2);
+  assert.ok(!logs.some((l) => l.includes("result lost")), logs.join("\n"));
+});
+
+test("result lost: a move that fails twice logs result lost, and the agent is not run again in that cycle", async () => {
+  const build = new FakeAgent(result("build", 21, "blocked", "why"));
+  const { board, logs, cycle } = setup([fakeTicket({ number: 21, status: "In progress" })], { build });
+  board.failAfter("move", 0, 2);
+  await cycle();
+  assert.equal(status(board, 21), "In progress");
+  assert.equal(board.callsFor(21, "move").length, 2);
+  assert.equal(build.runs.length, 1);
+  assert.ok(logs.includes("#21 result lost: blocked: why (fake failure)"), logs.join("\n"));
+  assert.equal(board.tickets.get(21)!.claim, undefined);
+});
+
+test("round after move: a review fail whose move fails both tries never sets the round", async () => {
+  const review = new FakeAgent(result("review", 30, "fail", "broken"));
+  const { board, logs, cycle } = setup([fakeTicket({ number: 30, status: "QA" })], { review });
+  board.failAfter("move", 0, 2);
+  await cycle();
+  assert.equal(board.callsFor(30, "setRound").length, 0);
+  assert.equal(board.tickets.get(30)!.round, 1);
+  assert.equal(status(board, 30), "QA");
+  assert.ok(logs.includes("#30 result lost: fail: broken (fake failure)"), logs.join("\n"));
+});
+
+test("round after move: on a review fail the round is set after the move", async () => {
+  const review = new FakeAgent(result("review", 30, "fail", "broken"));
+  const { board, cycle } = setup([fakeTicket({ number: 30, status: "QA" })], { review });
+  await cycle();
+  const methods = board.callsFor(30).map((c) => c.method).filter((m) => m === "move" || m === "setRound");
+  assert.deepEqual(methods, ["move", "setRound"]);
 });
 
 test("8: a claim left by a killed runner is released once stale and picked again in the same cycle", async () => {

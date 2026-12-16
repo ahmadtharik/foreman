@@ -5,12 +5,17 @@ import type { Pulls } from "../github/pulls.ts";
 import type { StageName, Status, Ticket } from "../types.ts";
 import { attempt } from "./attempt.ts";
 import { mergePassed } from "./merge.ts";
-import { applyOutcome, type UsageBackoff } from "./outcome.ts";
+import { applyOutcome, retryOnce, type UsageBackoff } from "./outcome.ts";
 import { makeScrub, scrubbedBoard } from "./scrub.ts";
-import { MergeConflictError, type Worktrees } from "./worktree.ts";
+import { MergeConflictError, type PreparedWorktree, type Worktrees } from "./worktree.ts";
 
 export { attempt } from "./attempt.ts";
 export { MAX_FAILED_RUNS, UsageBackoff } from "./outcome.ts";
+
+/** `prepare` errors in a row for one ticket that count as one failed run. */
+export const MAX_PREPARE_FAILURES = 3;
+/** Wait before a failed board or GitHub call after the agent is tried again. */
+export const RETRY_DELAY_MS = 2000;
 
 /** One line per action: the ticket (or null), the action, and why. */
 export type CycleLog = (ticket: number | null, action: string, reason: string) => void;
@@ -30,6 +35,10 @@ export interface CycleDeps {
   secrets?: string[];
   /** The usage-limit resume time, kept across cycles by the caller. */
   backoff: UsageBackoff;
+  /** `prepare` errors in a row per ticket, kept across cycles by the caller. A restart forgets them. */
+  prepareFailures: Map<number, number>;
+  /** Wait before a failed call after the agent is tried again; default RETRY_DELAY_MS. */
+  retryDelayMs?: number;
 }
 
 /**
@@ -168,6 +177,12 @@ async function latestFailReport(deps: CycleDeps, n: number): Promise<string | un
   }
 }
 
+/** The outcome's kind and reason, for a log line. */
+function describeOutcome(o: AgentRunOutcome): string {
+  if (o.kind === "result") return o.result.reason ? `${o.result.result}: ${o.result.reason}` : o.result.result;
+  return "error" in o && o.error ? `${o.kind}: ${o.error}` : o.kind;
+}
+
 /** Claims, runs and applies one pick. Returns the agent's outcome, or undefined when no agent ran to an outcome. */
 async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Promise<AgentRunOutcome | undefined> {
   const { board, log } = deps;
@@ -189,8 +204,28 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
     }
     const reviewReport = stage.name === "build" && ticket.round > 1 ? await latestFailReport(deps, n) : undefined;
     let headSha = "";
+    let wt: PreparedWorktree | undefined;
     try {
-      const wt = await deps.worktrees.prepare(n, stage.name);
+      wt = await deps.worktrees.prepare(n, stage.name);
+      deps.prepareFailures.delete(n);
+    } catch (e) {
+      if (e instanceof MergeConflictError) {
+        const reason = "merge conflict with main";
+        await board.move(n, "Needs human", reason);
+        log(n, "move Needs human", `${reason}: ${e.message}`);
+        return undefined;
+      }
+      // Usually git or the network, not the ticket: retry next cycle, and count a failed run only after a few in a row.
+      const count = (deps.prepareFailures.get(n) ?? 0) + 1;
+      log(n, "prepare failed", `${(e as Error).message} (${count} in a row)`);
+      if (count < MAX_PREPARE_FAILURES) {
+        deps.prepareFailures.set(n, count);
+        return undefined;
+      }
+      deps.prepareFailures.delete(n);
+      outcome = { kind: "crashed", error: `prepare failed ${count} times in a row: ${(e as Error).message}`, transcript: "" };
+    }
+    if (wt) {
       headSha = wt.headSha;
       for (const p of wt.removed) log(n, "remove leftover worktree", p);
       try {
@@ -203,19 +238,22 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
           round: ticket.round,
           ...(reviewReport !== undefined && { reviewReport }),
         });
+      } catch (e) {
+        outcome = { kind: "crashed", error: (e as Error).message, transcript: "" };
       } finally {
-        await attempt(log, n, "remove worktree", wt.path, () => deps.worktrees.remove(wt.path));
+        const wtPath = wt.path;
+        await attempt(log, n, "remove worktree", wtPath, () => deps.worktrees.remove(wtPath));
       }
-    } catch (e) {
-      if (e instanceof MergeConflictError) {
-        const reason = "merge conflict with main";
-        await board.move(n, "Needs human", reason);
-        log(n, "move Needs human", `${reason}: ${e.message}`);
-        return undefined;
-      }
-      outcome = { kind: "crashed", error: (e as Error).message, transcript: "" };
     }
-    await applyOutcome(deps, stage, ticket, outcome, headSha);
+    const result = outcome!;
+    // A board or GitHub error here would throw the agent's work away: each call is tried twice.
+    const retryDelayMs = deps.retryDelayMs ?? RETRY_DELAY_MS;
+    const retrying = { ...deps, board: retryOnce(board, retryDelayMs), pulls: retryOnce(deps.pulls, retryDelayMs) };
+    try {
+      await applyOutcome(retrying, stage, ticket, result, headSha);
+    } catch (e) {
+      log(n, "result lost", `${describeOutcome(result)} (${(e as Error).message})`);
+    }
   } catch (e) {
     log(n, "error", (e as Error).message);
   } finally {

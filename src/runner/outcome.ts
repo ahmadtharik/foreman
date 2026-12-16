@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { LOGIN_FIX, type AgentRunOutcome } from "../agent/types.ts";
 import { parseComment } from "../board/comments.ts";
 import type { StageConfig } from "../config.ts";
@@ -96,9 +97,31 @@ export async function applyOutcome(
     log(n, "move Needs human", reason);
     return;
   }
-  if (tr.countRound) await board.setRound(n, ticket.round + 1);
+  // The round goes up only once the move is done, so a failed move cannot cost a round.
   await board.move(n, to, reason);
+  if (tr.countRound) await board.setRound(n, ticket.round + 1);
   log(n, `move ${to}`, reason);
+}
+
+/**
+ * `target` with every method tried a second time, after `delayMs`, when its first call rejects.
+ * The second error is the one thrown.
+ */
+export function retryOnce<T extends object>(target: T, delayMs: number): T {
+  return new Proxy(target, {
+    get(t, key) {
+      const v: unknown = Reflect.get(t, key);
+      if (typeof v !== "function") return v;
+      return async (...args: unknown[]) => {
+        try {
+          return await v.apply(t, args);
+        } catch {
+          await sleep(delayMs);
+          return v.apply(t, args);
+        }
+      };
+    },
+  });
 }
 
 /**

@@ -45,6 +45,9 @@ const agent = (tools: string[]) =>
     { dir: path.resolve("runs/transcripts"), secrets: [token], log },
   );
 
+const worktreeRoot = path.resolve("runs/worktrees");
+const worktrees = new GitWorktrees({ repoPath: path.resolve(settings.targetPath), root: worktreeRoot });
+
 const deps: CycleDeps = {
   board: new GitHubBoard({
     repo: settings.targetRepo,
@@ -53,7 +56,7 @@ const deps: CycleDeps = {
     onWarn: (message) => log(null, "lost ticket", message),
   }),
   agents: { build: agent(settings.allowedTools.build), review: agent(settings.allowedTools.review) },
-  worktrees: new GitWorktrees({ repoPath: path.resolve(settings.targetPath), root: path.resolve("runs/worktrees") }),
+  worktrees,
   pulls: new GitHubPulls({ repo: settings.targetRepo, token }),
   settings,
   runnerId: `${hostname()}-${process.pid}`,
@@ -62,6 +65,7 @@ const deps: CycleDeps = {
   dryRun,
   secrets: [token],
   backoff: new UsageBackoff(),
+  prepareFailures: new Map(),
 };
 
 if (dryRun) {
@@ -112,6 +116,14 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     log(null, "stop", `received ${signal}`);
     process.exit(0);
   });
+}
+
+// Holding the lock, no other runner uses these worktrees: whatever is left there is from a stopped run.
+try {
+  const count = await worktrees.cleanAll();
+  log(null, "clean worktrees", `removed ${count} under ${worktreeRoot}`);
+} catch (e) {
+  log(null, "clean worktrees failed", (e as Error).message);
 }
 
 log(
