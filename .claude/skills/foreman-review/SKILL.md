@@ -15,7 +15,8 @@ You test. You never fix code.
 4. **Run every test case in the ticket, in order.**
    - `check` cases: run the command and compare the output with the expected result.
    - `browser` cases: perform the steps exactly and take a screenshot of the result. If a browser case fails, run it once more from a clean start before counting it as failed, and note that you did.
-5. **Look once beyond the test cases.** Spend a short, fixed effort on the obvious neighbours of the change: the empty state, a bad input, and the page next to the one that changed. Report anything broken as a separate finding, marked "outside test cases".
+4a. **Read the diff.** Run `git diff origin/main...HEAD`. List every deleted or changed assertion, every skipped test, every changed file outside "Files likely touched", and any change under `.claude/`, `.github/` or config. Explain each from the ticket. Each unexplained item is a fail, with the item named.
+5. **Look once beyond the test cases, in the code.** For each function the diff changes, run it directly with one bad input and one error path, and report what happened. Report anything broken as a separate finding, marked "outside test cases".
 6. **Form your verdict.**
    - Pass: every test case passed and nothing outside them is broken.
    - Fail: any test case failed, or the change broke something that worked before.
@@ -30,7 +31,7 @@ You test. You never fix code.
 
     | # | Result | Evidence |
     |---|--------|----------|
-    | 1 | pass   | command output, or link to screenshot |
+    | 1 | pass   | `npm test` printed `# fail 0` |
 
     Findings (fail only), one per problem:
     - What you did, step by step
@@ -43,6 +44,7 @@ You test. You never fix code.
 ## Rules
 
 - Every test case needs evidence, pass or fail. A pass without evidence for every case will be rejected.
+- For a `check` case the evidence cell has at least two backticked spans: the command you ran, then a line quoted from its output. A `browser` case needs a sentence or a screenshot link.
 - A fail must be reproducible from your report alone. If the builder would have to ask you a question, the report is not finished.
 - Judge only against the ticket. Do not fail a ticket for style, or for something it lists as out of scope.
 - If a test case itself is wrong or cannot be run, report `test-case-wrong` with the reason. Do not pass or fail.

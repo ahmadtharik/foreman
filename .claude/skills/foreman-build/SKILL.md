@@ -17,7 +17,8 @@ You implement exactly one ticket.
 6. Run the project's checks. Fix what you broke. Do not weaken or delete a test to make it pass.
 7. Walk through the ticket's test cases yourself before handing over.
 8. Open or update the pull request linked to the ticket. In the description: what changed, how you checked each definition-of-done line, and anything the reviewer should know. Refer to the ticket as `Refs #<n>`. Never write "Closes", "Fixes" or "Resolves" followed by an issue number anywhere in the description: GitHub would close that issue on merge, and only the runner changes ticket state.
-9. End with the result block: `built`, or `blocked` with the reason.
+9. Never commit changes under `.claude/` unless the ticket is about them: the runner checks that folder out from `origin/main`.
+10. End with the result block: `built`, or `blocked` with the reason.
 
 ## Rules
 
