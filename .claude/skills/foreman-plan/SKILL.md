@@ -48,6 +48,7 @@ You turn one specification into the smallest set of tickets that can each be bui
 - If the specification is too large for about six tickets, say so and propose the first slice.
 - If the human edits the plan, apply the edits exactly and show the plan again.
 - Grant agents only the network access a stage needs, scoped to the host: `Bash(curl https://api.github.com/*)`, never `Bash(curl *)`. Network beyond package installs and the board's API needs the human's approval in the plan.
+- The tool allow-list guards against mistakes, not against a hostile agent: `node`, `npm` and `git` can still run any code and reach any host. A hostile agent (for example, a prompt injection in a dependency) is held back only by its own limited token and by `main` accepting merges from the runner's token alone.
 
 ## Ticket template
 
