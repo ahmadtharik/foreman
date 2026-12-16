@@ -191,7 +191,7 @@ export function spawnGit(
     child.stderr?.on("data", (d) => (stderr += d));
     child.on("error", (e) => {
       clearTimeout(timer);
-      resolve({ code: 0, stdout, stderr: e.message });
+      reject(e);
     });
     child.on("close", (code) => {
       clearTimeout(timer);

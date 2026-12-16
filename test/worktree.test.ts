@@ -242,6 +242,16 @@ test("git timeout: a git that never answers is killed and rejects; no prompt is 
   assert.equal(env.GCM_INTERACTIVE, "never");
 });
 
+test("git spawn error: a git that cannot start rejects instead of counting as success", async () => {
+  const fake = hangingSpawn();
+  const spawn: Spawn = (command, args, options) => {
+    const child = fake.spawn(command, args, options);
+    setImmediate(() => child.emit("error", new Error("spawn git ENOENT")));
+    return child;
+  };
+  await assert.rejects(spawnGit(["status"], REPO, { timeoutMs: 1000, spawn }), { message: "spawn git ENOENT" });
+});
+
 test("git timeout: the default limit is 120 s", () => {
   assert.equal(GIT_TIMEOUT_MS, 120_000);
 });
