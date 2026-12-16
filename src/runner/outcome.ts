@@ -8,6 +8,43 @@ import { checkEvidence } from "./evidence.ts";
 /** Runs in a row without a valid result that send a ticket to Needs human. */
 export const MAX_FAILED_RUNS = 3;
 
+/** Wait after the first usage limit with no readable reset time; doubles per usage limit in a row. */
+export const BACKOFF_START_MIN = 30;
+/** The longest backoff wait: 5 hours. */
+export const BACKOFF_MAX_MIN = 300;
+
+/**
+ * When agents may start again after a usage limit. Lives in the runner process only:
+ * a restart forgets it.
+ */
+export class UsageBackoff {
+  resumeAt: Date | undefined;
+  private inARow = 0;
+
+  /** True while no Paused ticket may resume and no agent may start. */
+  active(now: Date): boolean {
+    return this.resumeAt !== undefined && now.getTime() < this.resumeAt.getTime();
+  }
+
+  /**
+   * After one cycle's runs: any usage limit sets the resume time (the reset time when it was read
+   * and is in the future, else the backoff); runs with no usage limit reset the backoff.
+   */
+  afterRuns(outcomes: AgentRunOutcome[], now: Date): Date | undefined {
+    if (!outcomes.length) return undefined;
+    const limits = outcomes.filter((o): o is Extract<AgentRunOutcome, { kind: "usage-limit" }> => o.kind === "usage-limit");
+    if (!limits.length) {
+      this.inARow = 0;
+      return undefined;
+    }
+    const waitMin = Math.min(BACKOFF_START_MIN * 2 ** this.inARow, BACKOFF_MAX_MIN);
+    this.inARow++;
+    const resets = limits.map((o) => o.resetAt?.getTime() ?? 0).filter((t) => t > now.getTime());
+    this.resumeAt = new Date(resets.length ? Math.max(...resets) : now.getTime() + waitMin * 60_000);
+    return this.resumeAt;
+  }
+}
+
 export async function applyOutcome(
   deps: CycleDeps,
   stage: StageConfig,

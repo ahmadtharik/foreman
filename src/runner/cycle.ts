@@ -5,12 +5,12 @@ import type { Pulls } from "../github/pulls.ts";
 import type { StageName, Status, Ticket } from "../types.ts";
 import { attempt } from "./attempt.ts";
 import { mergePassed } from "./merge.ts";
-import { applyOutcome } from "./outcome.ts";
+import { applyOutcome, type UsageBackoff } from "./outcome.ts";
 import { makeScrub, scrubbedBoard } from "./scrub.ts";
 import { MergeConflictError, type Worktrees } from "./worktree.ts";
 
 export { attempt } from "./attempt.ts";
-export { MAX_FAILED_RUNS } from "./outcome.ts";
+export { MAX_FAILED_RUNS, UsageBackoff } from "./outcome.ts";
 
 /** One line per action: the ticket (or null), the action, and why. */
 export type CycleLog = (ticket: number | null, action: string, reason: string) => void;
@@ -28,6 +28,8 @@ export interface CycleDeps {
   dryRun?: boolean;
   /** Strings replaced by `***` in every board text and log line. */
   secrets?: string[];
+  /** The usage-limit resume time, kept across cycles by the caller. */
+  backoff: UsageBackoff;
 }
 
 /**
@@ -73,8 +75,13 @@ export async function runCycle(deps: CycleDeps): Promise<void> {
     else await attempt(log, t.number, "close", reason, () => board.close(t.number));
   }
 
+  // After a usage limit, nothing resumes and no agent starts until the resume time.
+  const now = deps.now();
+  const backingOff = deps.backoff.active(now);
+  if (backingOff) log(null, "usage limit backoff", `no agent starts until ${deps.backoff.resumeAt!.toISOString()}`);
+
   // 1. Resume Paused tickets.
-  for (const t of tickets.filter((t) => t.status === "Paused")) {
+  for (const t of tickets.filter((t) => !backingOff && t.status === "Paused")) {
     const to = t.pausedFrom ?? "Ready";
     const reason = "resumed after usage limit";
     if (dryRun) log(t.number, "would resume", `to ${to}, ${reason}`);
@@ -93,7 +100,6 @@ export async function runCycle(deps: CycleDeps): Promise<void> {
   }
 
   // 3. Release stale claims.
-  const now = deps.now();
   for (const t of tickets) {
     const c = t.claim;
     if (!c || now.getTime() - c.at.getTime() < timeoutMs) continue;
@@ -117,7 +123,7 @@ export async function runCycle(deps: CycleDeps): Promise<void> {
   // 5. Pick the lowest-numbered eligible ticket per stage.
   const picked = new Set<number>();
   const picks: { stage: StageConfig; ticket: Ticket }[] = [];
-  for (const stage of settings.stages) {
+  for (const stage of backingOff ? [] : settings.stages) {
     for (const t of tickets) {
       if (picked.has(t.number) || !stage.triggers.includes(t.status)) continue;
       if (t.claim || !t.body || t.passedSha !== undefined || !(await depsDone(t))) continue;
@@ -133,7 +139,11 @@ export async function runCycle(deps: CycleDeps): Promise<void> {
   }
 
   // 6. Run the picks; stages run at the same time.
-  await Promise.all(picks.map(({ stage, ticket }) => runPick({ ...deps, board, log }, stage, ticket)));
+  const outcomes = await Promise.all(picks.map(({ stage, ticket }) => runPick({ ...deps, board, log }, stage, ticket)));
+
+  // 7. A usage limit in this cycle sets the resume time; runs without one reset the backoff.
+  const resumeAt = deps.backoff.afterRuns(outcomes.filter((o) => o !== undefined), deps.now());
+  if (resumeAt) log(null, "usage limit backoff", `no agent starts until ${resumeAt.toISOString()}`);
 }
 
 const FAIL_LINE = /^\s*Result:\s*FAIL\s*$/m;
@@ -151,15 +161,17 @@ async function latestFailReport(deps: CycleDeps, n: number): Promise<string | un
   }
 }
 
-async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Promise<void> {
+/** Claims, runs and applies one pick. Returns the agent's outcome, or undefined when no agent ran to an outcome. */
+async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Promise<AgentRunOutcome | undefined> {
   const { board, log } = deps;
   const n = ticket.number;
   try {
     await board.claim(n, stage.name, deps.runnerId);
   } catch (e) {
     log(n, "skip", `claim failed: ${(e as Error).message}`);
-    return;
+    return undefined;
   }
+  let outcome: AgentRunOutcome | undefined;
   log(n, `claim ${stage.name}`, `claimed by ${deps.runnerId}`);
 
   try {
@@ -169,7 +181,6 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
       ticket.failedRuns = 0;
     }
     const reviewReport = stage.name === "build" && ticket.round > 1 ? await latestFailReport(deps, n) : undefined;
-    let outcome: AgentRunOutcome;
     let headSha = "";
     try {
       const wt = await deps.worktrees.prepare(n, stage.name);
@@ -193,7 +204,7 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
         const reason = "merge conflict with main";
         await board.move(n, "Needs human", reason);
         log(n, "move Needs human", `${reason}: ${e.message}`);
-        return;
+        return undefined;
       }
       outcome = { kind: "crashed", error: (e as Error).message, transcript: "" };
     }
@@ -203,4 +214,5 @@ async function runPick(deps: CycleDeps, stage: StageConfig, ticket: Ticket): Pro
   } finally {
     await attempt(log, n, "release", `${stage.name} run finished`, () => board.release(n, `${stage.name} run finished`));
   }
+  return outcome;
 }

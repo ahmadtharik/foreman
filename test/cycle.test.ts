@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import type { AgentRunOutcome } from "../src/agent/types.ts";
 import { formatRunFailed } from "../src/board/comments.ts";
 import { DEFAULTS, type Settings } from "../src/config.ts";
-import { runCycle } from "../src/runner/cycle.ts";
+import { runCycle, UsageBackoff } from "../src/runner/cycle.ts";
 import { MergeConflictError } from "../src/runner/worktree.ts";
 import type { ResultKind, StageName, Ticket } from "../src/types.ts";
 import { FakeAgent, FakeBoard, FakePulls, FakeWorktrees, RUNNER_LOGIN, fakeTicket } from "./fakes.ts";
 
 const NOW = new Date("2026-11-24T12:00:00Z");
 const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000);
+const minutesLater = (m: number) => new Date(NOW.getTime() + m * 60_000);
 
 const settings: Settings = {
   ...DEFAULTS,
@@ -55,7 +56,8 @@ function setup(tickets: Ticket[], opts: { build?: FakeAgent; review?: FakeAgent;
   const worktrees = new FakeWorktrees();
   const pulls = new FakePulls();
   const logs: string[] = [];
-  const cycle = (extra: { dryRun?: boolean; runnerId?: string } = {}) =>
+  const backoff = new UsageBackoff();
+  const cycle = (extra: { dryRun?: boolean; runnerId?: string; at?: Date } = {}) =>
     runCycle({
       board,
       agents: { build, review },
@@ -63,12 +65,13 @@ function setup(tickets: Ticket[], opts: { build?: FakeAgent; review?: FakeAgent;
       pulls,
       settings: cfg,
       runnerId: extra.runnerId ?? "runner-1",
-      now: () => NOW,
+      now: () => extra.at ?? NOW,
       log: (n, action, reason) => logs.push(`${n === null ? "-" : `#${n}`} ${action}: ${reason}`),
       dryRun: extra.dryRun,
       secrets: opts.secrets,
+      backoff,
     });
-  return { board, build, review, worktrees, pulls, logs, cycle };
+  return { board, build, review, worktrees, pulls, logs, backoff, cycle };
 }
 
 const reviewOnly: Settings = { ...settings, stages: settings.stages.filter((s) => s.name === "review") };
@@ -178,17 +181,95 @@ test("5: review fail adds a round; in round maxRounds it goes to Needs human", a
   assert.equal(lastMoveReason(board, 31), "round cap 3 reached");
 });
 
-test("6: a usage limit pauses the ticket; the next cycle resumes it to where it came from", async () => {
-  const review = new FakeAgent({ kind: "usage-limit", transcript: "" });
-  const { board, cycle } = setup([fakeTicket({ number: 12, status: "QA" })], { review });
+// Rewritten on purpose for ticket #88: a Paused ticket used to resume on the very next cycle,
+// so a real 5-hour limit looped every few minutes. Now nothing resumes or starts until the resume time.
+test("6: a usage limit pauses the ticket; nothing resumes or starts until the resume time, then it resumes to where it came from", async () => {
+  const limit: AgentRunOutcome = { kind: "usage-limit", transcript: "" };
+  const review = new FakeAgent(limit);
+  const build = new FakeAgent(result("build", 14, "blocked", "why"));
+  const { board, logs, cycle } = setup(
+    [fakeTicket({ number: 12, status: "QA" }), fakeTicket({ number: 13, status: "QA" }), fakeTicket({ number: 14, status: "Ready" })],
+    { review, build },
+  );
   await cycle();
   assert.equal(status(board, 12), "Paused");
   assert.equal(board.callsFor(12, "setRound").length, 0);
+  assert.ok(logs.includes(`- usage limit backoff: no agent starts until ${minutesLater(30).toISOString()}`), logs.join("\n"));
+  board.tickets.set(15, fakeTicket({ number: 15, status: "Ready" }));
 
-  await cycle();
+  await cycle({ at: minutesLater(1) });
+  assert.equal(status(board, 12), "Paused");
+  assert.equal(board.callsFor(12, "move").length, 1);
+  assert.equal(review.runs.length, 1);
+  assert.equal(build.runs.length, 1);
+
+  await cycle({ at: minutesLater(30) });
   assert.equal(status(board, 12), "QA");
   assert.deepEqual(board.callsFor(12, "move")[1]!.args, ["QA", "resumed after usage limit"]);
   assert.equal(board.callsFor(12, "setRound").length, 0);
+  assert.deepEqual(review.runs.map((r) => r.ticket.number), [12, 12]);
+  assert.deepEqual(build.runs.map((r) => r.ticket.number), [14, 15]);
+});
+
+test("6b: backoff doubles per usage limit in a row from 30 minutes, stays at 300, and a non-limit run resets it", async () => {
+  const review = new FakeAgent();
+  const limit = (): AgentRunOutcome => ({ kind: "usage-limit", transcript: "" });
+  review.fallback = limit;
+  const { board, backoff, cycle } = setup([fakeTicket({ number: 12, status: "QA" })], { review, settings: reviewOnly });
+  let at = NOW;
+  const gaps: number[] = [];
+  const step = async () => {
+    await cycle({ at });
+    const next = backoff.resumeAt!;
+    gaps.push((next.getTime() - at.getTime()) / 60_000);
+    at = next;
+  };
+  for (let i = 0; i < 7; i++) await step();
+  assert.deepEqual(gaps, [30, 60, 120, 240, 300, 300, 300]);
+  assert.equal(review.runs.length, 7);
+
+  review.fallback = () => ({ kind: "no-result", error: "no FOREMAN-RESULT block", transcript: "" });
+  await cycle({ at }); // resumes #12 and runs it with no usage limit
+  assert.equal(status(board, 12), "QA");
+  review.fallback = limit;
+  gaps.length = 0;
+  await step();
+  assert.deepEqual(gaps, [30]);
+});
+
+test("6c: backoff uses the reset time read from the limit message", async () => {
+  const review = new FakeAgent({ kind: "usage-limit", resetAt: minutesLater(95), transcript: "" });
+  const { backoff, cycle } = setup([fakeTicket({ number: 12, status: "QA" })], { review, settings: reviewOnly });
+  await cycle();
+  assert.equal(backoff.resumeAt?.toISOString(), minutesLater(95).toISOString());
+  await cycle({ at: minutesLater(94) });
+  assert.equal(review.runs.length, 1);
+  await cycle({ at: minutesLater(95) });
+  assert.equal(review.runs.length, 2);
+});
+
+test("6d: backoff keeps merging, promoting, closing and releasing stale claims, and starts no agent", async () => {
+  const review = new FakeAgent({ kind: "usage-limit", transcript: "" });
+  const build = new FakeAgent();
+  const { board, pulls, cycle } = setup([fakeTicket({ number: 12, status: "QA" })], { review, build, settings: reviewOnly });
+  await cycle();
+  assert.equal(status(board, 12), "Paused");
+
+  const later = minutesLater(1);
+  board.tickets.set(1, fakeTicket({ number: 1, status: "Done" }));
+  board.tickets.set(3, fakeTicket({ number: 3, status: "Backlog", deps: [1] }));
+  board.tickets.set(5, fakeTicket({ number: 5, status: "QA", claim: { by: "r0", stage: "review", at: minutesAgo(61) } }));
+  board.tickets.set(22, fakeTicket({ number: 22, status: "QA", passedSha: "abc" }));
+  pulls.open(22, 30).headSha = "abc";
+  pulls.ci.set("abc", "green");
+  await cycle({ at: later });
+  assert.deepEqual(pulls.merges, [[30, "abc"]]);
+  assert.equal(status(board, 22), "Done");
+  assert.equal(status(board, 3), "Ready");
+  assert.equal(board.callsFor(1, "close").length, 1);
+  assert.match(board.callsFor(5, "release")[0]!.args[0] as string, /^stale claim by r0/);
+  assert.equal(status(board, 12), "Paused");
+  assert.equal(review.runs.length + build.runs.length, 1);
 });
 
 test("7: crashes record failed runs; the third moves to Needs human; a wrong-number result moves nothing", async () => {

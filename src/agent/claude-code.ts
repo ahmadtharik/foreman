@@ -53,8 +53,35 @@ export function buildPrompt(input: AgentRunInput): string {
   return lines.join("\n");
 }
 
+/**
+ * Claude Code's own plan-limit wording only: a line starting "You've hit your" (or "You have hit your")
+ * that names a limit, or "Claude usage limit reached". A GitHub "API rate limit exceeded" is not one.
+ */
+const USAGE_LIMIT = /^\s*You(?:'|’|\s+ha)ve hit your\b.*\blimit|Claude (?:AI )?usage limit reached/im;
+
+/**
+ * The reset time in a limit message, when it can be read without guessing a time zone:
+ * an ISO time with a zone, `resets in 2h 10m`, or the `|<epoch seconds>` suffix of "Claude AI usage limit reached".
+ * `resets 3pm` is not readable.
+ */
+export function readResetAt(text: string, now: Date): Date | undefined {
+  const iso = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})/.exec(text);
+  if (iso) {
+    const t = Date.parse(iso[0]);
+    if (!Number.isNaN(t)) return new Date(t);
+  }
+  const rel = /resets in\s+(?:(\d+)\s*h\w*)?\s*(?:(\d+)\s*m\w*)?/i.exec(text);
+  if (rel && (rel[1] || rel[2])) {
+    const minutes = Number(rel[1] ?? 0) * 60 + Number(rel[2] ?? 0);
+    return new Date(now.getTime() + minutes * 60_000);
+  }
+  const epoch = /usage limit reached\|(\d{10})\b/i.exec(text);
+  if (epoch) return new Date(Number(epoch[1]) * 1000);
+  return undefined;
+}
+
 /** Turns what `claude -p --output-format json` printed into a run outcome. */
-export function toOutcome(code: number | null, stdout: string, stderr: string): AgentRunOutcome {
+export function toOutcome(code: number | null, stdout: string, stderr: string, now: Date = new Date()): AgentRunOutcome {
   const transcript = stdout + (stderr ? `\n[stderr]\n${stderr}` : "");
 
   let text = stdout;
@@ -68,8 +95,9 @@ export function toOutcome(code: number | null, stdout: string, stderr: string): 
   // A plan limit ends the run with a non-zero exit and a message such as
   // "You've hit your 5-hour limit" (seen live on 2026-12-03). Only a failed run is checked:
   // an agent's normal final message may mention limits.
-  if (code !== 0 && !text.includes("FOREMAN-RESULT") && /hit your .*limit|usage limit|rate limit|limit reached/i.test(text + stderr)) {
-    return { kind: "usage-limit", transcript };
+  if (code !== 0 && !text.includes("FOREMAN-RESULT") && USAGE_LIMIT.test(`${text}\n${stderr}`)) {
+    const resetAt = readResetAt(`${text}\n${stderr}`, now);
+    return resetAt ? { kind: "usage-limit", resetAt, transcript } : { kind: "usage-limit", transcript };
   }
   if (code !== 0 && !text.includes("FOREMAN-RESULT")) {
     // Claude Code reports errors such as a failed sign-in in the JSON result, not on stderr.
