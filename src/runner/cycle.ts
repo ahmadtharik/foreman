@@ -49,6 +49,7 @@ export async function runCycle(deps: CycleDeps): Promise<void> {
   const byNumber = new Map(tickets.map((t) => [t.number, t]));
   const outside = new Map<number, Status | null>();
 
+  /** `null` when `get` failed: the dependency cannot be read. */
   const statusOf = async (n: number): Promise<Status | null> => {
     const open = byNumber.get(n);
     if (open) return open.status;
@@ -61,9 +62,15 @@ export async function runCycle(deps: CycleDeps): Promise<void> {
     }
     return outside.get(n)!;
   };
+  const unreadLogged = new Set<string>();
   const depsDone = async (t: Ticket): Promise<boolean> => {
     for (const d of t.body?.dependencies ?? []) {
-      if ((await statusOf(d)) !== "Done") return false;
+      const s = await statusOf(d);
+      if (s === null && !unreadLogged.has(`${t.number}:${d}`)) {
+        unreadLogged.add(`${t.number}:${d}`);
+        log(t.number, "blocked", `#${t.number} depends on #${d}, which cannot be read`);
+      }
+      if (s !== "Done") return false;
     }
     return true;
   };
