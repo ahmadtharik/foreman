@@ -11,7 +11,7 @@ function alive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EACCES";
+    return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
