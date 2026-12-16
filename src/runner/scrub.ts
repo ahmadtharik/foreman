@@ -1,8 +1,19 @@
 import type { BoardAdapter } from "../board/types.ts";
 
+/** Secrets this long or longer are also replaced in URL-encoded and base64 form. */
+const MIN_ENCODED = 8;
+
+/** Each secret's plain form, plus its encoded forms when it is long enough. */
+function forms(secret: string): string[] {
+  if (secret.length < MIN_ENCODED) return [secret];
+  const b64 = Buffer.from(secret).toString("base64");
+  return [secret, encodeURIComponent(secret), b64, b64.replace(/=+$/, "")];
+}
+
 export function makeScrub(secrets: string[]): (s: string) => string {
-  const list = secrets.filter((s) => s.length > 0);
-  return (s) => list.reduce((acc, secret) => acc.split(secret).join("***"), s);
+  // Longest first, so a padded base64 form is replaced before its unpadded prefix.
+  const list = [...new Set(secrets.filter((s) => s.length > 0).flatMap(forms))].sort((a, b) => b.length - a.length);
+  return (s) => list.reduce((acc, form) => acc.split(form).join("***"), s);
 }
 
 /** The board with every text argument scrubbed of secrets. */

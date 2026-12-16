@@ -61,8 +61,14 @@ Set up a target repo:
 1. Copy the `foreman-*` skills from `.claude/skills/` into the target repo.
 2. Create the status labels: `npm run setup:labels -- owner/name`.
 3. Copy `foreman.config.example.json` to `foreman.config.json` and set `targetRepo`, `targetPath` and the tool lists.
-4. Set `FOREMAN_GITHUB_TOKEN` to a fine-grained token for the target repo.
-5. Make sure git can push without a prompt.
+4. Set `FOREMAN_GITHUB_TOKEN` to a fine-grained token for the target repo. This is the runner's token. It moves tickets and merges, and no agent ever sees it.
+5. Set `FOREMAN_AGENT_TOKEN` to a second fine-grained token for the target repo (issues, pull requests and contents: read and write). Agents get it under the name `FOREMAN_GITHUB_TOKEN`. If it is not set, agents get no GitHub token and the runner logs `no agent token` at start.
+6. Protect `main` in the target repo (branch protection or a ruleset) so that only the runner's token can merge, for example with a bypass for the runner's account only. Foreman does not change this setting for you.
+7. Make sure git can push without a prompt.
+
+Agents get only allow-listed environment variables (`PATH`, `HOME`, temp folders, the Windows system variables, `LANG`, `TERM`, and `CLAUDE_CODE_*` and `GIT_*` ones whose name does not look like a secret). Anything else needs the `keepEnv` option of `ClaudeCodeAgent`. Text the runner writes to the board has both tokens replaced by `***` in plain, URL-encoded and base64 form.
+
+The tool allow-list in `foreman.config.json` guards against mistakes, not against a hostile agent: `node`, `npm` and `git` can run any code and reach any host. Against a hostile agent (for example, a prompt injection in a dependency), what holds is the agent's own limited token and a `main` that only the runner's token can merge.
 
 Run a spec:
 1. Write the spec under `specs/`.

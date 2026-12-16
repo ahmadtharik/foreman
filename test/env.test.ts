@@ -11,6 +11,31 @@ test("agent env never carries an API key", () => {
 test("a scoped token can be kept on purpose, the API key cannot be re-added by accident", () => {
   const env = agentEnv({ ANTHROPIC_API_KEY: "x", FOREMAN_REPO_TOKEN: "t" }, ["FOREMAN_REPO_TOKEN"]);
   assert.deepEqual(env, { FOREMAN_REPO_TOKEN: "t", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" });
+  assert.equal(agentEnv({ ANTHROPIC_API_KEY: "x" }, ["ANTHROPIC_API_KEY"]).ANTHROPIC_API_KEY, undefined);
+});
+
+test("keepEnv keeps a named extra variable", () => {
+  assert.equal(agentEnv({ PATH: "/bin", HTTPS_PROXY: "http://proxy" }, ["HTTPS_PROXY"]).HTTPS_PROXY, "http://proxy");
+});
+
+test("an unknown variable is dropped", () => {
+  const env = agentEnv({ PATH: "/bin", STRIPE_KEY: "x", OPENAI_API_KEY: "y", AWS_ACCESS_KEY_ID: "a", GITHUB_PAT: "g", DATABASE_URL: "d" });
+  assert.deepEqual(env, { PATH: "/bin", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" });
+});
+
+test("allow-listed names and CLAUDE_CODE_ and GIT_ variables pass, unless the name looks like a secret", () => {
+  const env = agentEnv({ Path: "p", USERPROFILE: "u", TEMP: "t", CLAUDE_CODE_GIT_BASH_PATH: "b", GIT_SSH_COMMAND: "s", GIT_TOKEN: "x", CLAUDE_CODE_OAUTH_TOKEN: "o" });
+  assert.deepEqual(Object.keys(env).sort(), ["CLAUDE_CODE_GIT_BASH_PATH", "GCM_INTERACTIVE", "GIT_SSH_COMMAND", "GIT_TERMINAL_PROMPT", "Path", "TEMP", "USERPROFILE"]);
+});
+
+test("the agent gets the agent token as FOREMAN_GITHUB_TOKEN, never the runner's token", () => {
+  const env = agentEnv({ PATH: "/bin", FOREMAN_AGENT_TOKEN: "agenttok123", FOREMAN_GITHUB_TOKEN: "runnertok" }, ["FOREMAN_GITHUB_TOKEN"]);
+  assert.equal(env.FOREMAN_GITHUB_TOKEN, "agenttok123");
+  assert.equal(env.FOREMAN_AGENT_TOKEN, undefined);
+});
+
+test("without an agent token the agent gets no GitHub token", () => {
+  assert.equal(agentEnv({ PATH: "/bin", FOREMAN_GITHUB_TOKEN: "runnertok" }, ["FOREMAN_GITHUB_TOKEN"]).FOREMAN_GITHUB_TOKEN, undefined);
 });
 
 test("git never waits for a sign-in prompt, even when the base env asks for one", () => {
