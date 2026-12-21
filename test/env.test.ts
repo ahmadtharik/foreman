@@ -28,6 +28,11 @@ test("allow-listed names and CLAUDE_CODE_ and GIT_ variables pass, unless the na
   assert.deepEqual(Object.keys(env).sort(), ["CLAUDE_CODE_GIT_BASH_PATH", "GCM_INTERACTIVE", "GIT_SSH_COMMAND", "GIT_TERMINAL_PROMPT", "Path", "TEMP", "USERPROFILE"]);
 });
 
+test("a prefixed name containing PASSWORD is dropped like TOKEN, SECRET and KEY", () => {
+  const env = agentEnv({ GIT_PASSWORD: "p", CLAUDE_CODE_PASSWORD: "p", GIT_TOKEN: "t", GIT_SECRET: "s", GIT_API_KEY: "k", GIT_EXEC_PATH: "e" });
+  assert.deepEqual(Object.keys(env).sort(), ["GCM_INTERACTIVE", "GIT_EXEC_PATH", "GIT_TERMINAL_PROMPT"]);
+});
+
 test("the agent gets the agent token as FOREMAN_GITHUB_TOKEN, never the runner's token", () => {
   const env = agentEnv({ PATH: "/bin", FOREMAN_AGENT_TOKEN: "agenttok123", FOREMAN_GITHUB_TOKEN: "runnertok" }, ["FOREMAN_GITHUB_TOKEN"]);
   assert.equal(env.FOREMAN_GITHUB_TOKEN, "agenttok123");

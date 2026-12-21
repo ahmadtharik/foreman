@@ -618,6 +618,13 @@ test("87.4: CI pending too long goes to Needs human after ciTimeoutMin; before t
   assert.equal(lastMoveReason(late.board, 40), "CI pending for more than 30 min");
 });
 
+test("87.4c: CI pending for exactly ciTimeoutMin still waits; only longer goes to Needs human", async () => {
+  const exact = passedSetup({ passedMinutesAgo: 30, settings: { ...settings, ciTimeoutMin: 30 } });
+  await exact.cycle();
+  assert.equal(status(exact.board, 40), "QA");
+  assert.equal(exact.board.callsFor(40, "move").length, 0);
+});
+
 test("87.4b: CI pending too long counts from the time the runner recorded the pass", async () => {
   const review = new FakeAgent();
   const { board, pulls, cycle } = setup([fakeTicket({ number: 41, status: "QA" })], { review });

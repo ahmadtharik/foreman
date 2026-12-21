@@ -9,7 +9,7 @@ const ALLOW = new Set([
 ]);
 const ALLOW_PREFIX = ["CLAUDE_CODE_", "GIT_"];
 // A prefix match that looks like a secret still needs `keep`.
-const SECRET_NAME = /TOKEN|SECRET|KEY/;
+const SECRET_NAME = /TOKEN|SECRET|KEY|PASSWORD/;
 // Never passed, even when kept: API billing, bare mode, and the runner's own token.
 const NEVER = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_SIMPLE", "FOREMAN_GITHUB_TOKEN", "FOREMAN_AGENT_TOKEN"]);
 const NO_GIT_PROMPT = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
