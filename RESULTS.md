@@ -196,7 +196,7 @@ All gaps that FAILURES.md listed as open are now fixed.
 
 ## Spec 007: Fixes from the December codebase review
 
-Tickets #84 to #92, from [reviews/2026-12-codebase-review.md](reviews/2026-12-codebase-review.md). Run by `npm run runner`. All 9 merged (PRs #93 to #101). The run report needs the runner token, which this session does not have; it is not yet generated.
+Tickets #84 to #92, from [reviews/2026-12-codebase-review.md](reviews/2026-12-codebase-review.md). Run by `npm run runner`. All 9 merged (PRs #93 to #101). Run report: [reports/007.md](reports/007.md).
 
 | Measure | Value |
 |---|---|
