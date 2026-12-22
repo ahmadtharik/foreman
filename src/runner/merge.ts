@@ -41,7 +41,7 @@ export async function mergePassed(deps: CycleDeps, t: Ticket, sha: string): Prom
   if (ci === "pending") {
     // Timed from the passed marker; a marker written before it carried a time never times out.
     const since = t.passedAt;
-    if (since && deps.now().getTime() - since.getTime() >= settings.ciTimeoutMin * 60_000) {
+    if (since && deps.now().getTime() - since.getTime() > settings.ciTimeoutMin * 60_000) {
       return needsHuman(`CI pending for more than ${settings.ciTimeoutMin} min`);
     }
     log(n, "waiting", `CI pending on ${sha}`);

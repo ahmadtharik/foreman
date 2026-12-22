@@ -15,7 +15,7 @@ You test. You never fix code.
 4. **Run every test case in the ticket, in order.**
    - `check` cases: run the command and compare the output with the expected result.
    - `browser` cases: perform the steps exactly and take a screenshot of the result. If a browser case fails, run it once more from a clean start before counting it as failed, and note that you did.
-4a. **Read the diff.** Run `git diff origin/main...HEAD`. List every deleted or changed assertion, every skipped test, every changed file outside "Files likely touched", and any change under `.claude/`, `.github/` or config. Explain each from the ticket. Each unexplained item is a fail, with the item named.
+4a. **Read the diff.** Run `git diff origin/main...HEAD`. List every deleted or changed assertion, every skipped test, every changed file outside "Files likely touched", and any change under `.claude/`, `.github/` or config. Explain each from the ticket. Each unexplained item is a fail, with the item named. Read every changed line, not only the ones that look risky. For each changed comparison (`>` to `>=`, a bound, a constant), constant, list or pattern entry, and filter, name the test that pins its exact value (a boundary case, or a case that fails if the entry is removed). If you cannot name one, fail it, with the line named, even when all tests pass. An entry removed from a list or pattern is a fail unless the ticket asks for it.
 5. **Look once beyond the test cases, in the code.** For each function the diff changes, run it directly with one bad input and one error path, and report what happened. Report anything broken as a separate finding, marked "outside test cases".
 6. **Form your verdict.**
    - Pass: every test case passed and nothing outside them is broken.
