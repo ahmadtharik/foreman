@@ -196,12 +196,12 @@ All gaps that FAILURES.md listed as open are now fixed.
 
 ## Spec 007: Fixes from the December codebase review
 
-Tickets #84 to #92, from [reviews/2026-12-codebase-review.md](reviews/2026-12-codebase-review.md). Run by `npm run runner`. All 9 merged (PRs #93 to #101). The run report needs the runner token, which this session does not have; it is not yet generated.
+Tickets #84 to #92, from [reviews/2026-12-codebase-review.md](reviews/2026-12-codebase-review.md). Run by `npm run runner`. All 9 merged (PRs #93 to #101). Run report: [reports/007.md](reports/007.md).
 
 | Measure | Value |
 |---|---|
 | Tickets done | 9 of 9 (PRs #93 to #101) |
-| Time | #84 to #87 (PRs #93 to #96) merged 2026-12-13 18:56 to 19:25; #88 to #92 (PRs #97 to #101) merged 2026-12-16 17:04 to 17:48 |
+| Time (UTC-5) | #84 to #87 (PRs #93 to #96) merged 2026-12-13 18:56 to 19:25; #88 to #92 (PRs #97 to #101) merged 2026-12-16 17:04 to 17:48 |
 | Code merged | +1781 / -404 lines in `src`, `test` and `.claude` (31 files) |
 | Unit tests | 246 on main at the end, 248 after the follow-up PR |
 | Planted bugs | 5, caught 3, missed 2 (see Planted-bug audits) |
