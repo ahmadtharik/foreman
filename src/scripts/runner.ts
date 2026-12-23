@@ -45,7 +45,11 @@ const log: CycleLog = (ticket, action, reason) => {
 // agentEnv passes only allow-listed variables and the agent token. Each run's output is saved, tokens redacted.
 const agent = (tools: string[]) =>
   withTranscripts(
-    new ClaudeCodeAgent({ allowedTools: tools, timeoutMs: settings.agentTimeoutMin * 60_000 }),
+    new ClaudeCodeAgent({
+      allowedTools: tools,
+      timeoutMs: settings.agentTimeoutMin * 60_000,
+      onLeftovers: (ticket, reason) => log(ticket, "stop leftovers", reason),
+    }),
     { dir: path.resolve("runs/transcripts"), secrets, log },
   );
 

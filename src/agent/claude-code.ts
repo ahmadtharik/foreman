@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { parseResult, ResultParseError } from "../result.ts";
 import { agentEnv } from "./env.ts";
+import { startGuard } from "./guard.ts";
 import type { AgentAdapter, AgentRunInput, AgentRunOutcome } from "./types.ts";
 
 export interface ClaudeCodeOptions {
@@ -9,6 +10,8 @@ export interface ClaudeCodeOptions {
   /** Env vars to keep even though they look secret (e.g. a scoped repo token). */
   keepEnv?: string[];
   timeoutMs: number;
+  /** Called when the agent finished but had left programs running, or the guard failed. They are stopped by then. */
+  onLeftovers: (ticket: number, reason: string) => void;
 }
 
 /**
@@ -34,7 +37,8 @@ export class ClaudeCodeAgent implements AgentAdapter {
       ...this.opts.allowedTools,
     ];
 
-    const { code, stdout, stderr } = await exec("claude", args, input.workdir, this.opts.timeoutMs, this.opts.keepEnv, prompt);
+    const { code, stdout, stderr, leftovers } = await execGuarded("claude", args, input.workdir, this.opts.timeoutMs, this.opts.keepEnv, prompt);
+    if (leftovers) this.opts.onLeftovers(input.ticket.number, leftovers);
     return toOutcome(code, stdout, stderr);
   }
 }
@@ -137,27 +141,87 @@ export function loginUsable(code: number | null, stdout: string, now: Date): boo
   return !Number.isNaN(expires) && expires > now.getTime();
 }
 
+interface ExecResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
 export function exec(
   cmd: string,
   args: string[],
   cwd: string,
   timeoutMs: number,
   keepEnv: string[] = [],
-  stdin?: string,
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, env: agentEnv(process.env, keepEnv), stdio: ["pipe", "pipe", "pipe"] });
-    // Prompt goes in on stdin: no shell quoting, no command-line length limit.
-    child.stdin.end(stdin ?? "");
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+  stdin = "",
+): Promise<ExecResult> {
+  const run = start(cmd, args, cwd, timeoutMs, keepEnv);
+  run.child.stdin.end(stdin);
+  return run.closed;
+}
+
+/**
+ * Like `exec`, and stops everything the command started once it exits.
+ * The command must start nothing before it has read stdin, as `claude -p` does: the guard covers
+ * only what starts after it is attached, and stdin is sent after that.
+ */
+export async function execGuarded(
+  cmd: string,
+  args: string[],
+  cwd: string,
+  timeoutMs: number,
+  keepEnv: string[] = [],
+  stdin = "",
+  makeGuard = startGuard,
+): Promise<ExecResult & { leftovers?: string }> {
+  const guard = await makeGuard();
+  // Outside Windows the guard needs the command to lead its own process group.
+  const { child, exited, closed } = start(cmd, args, cwd, timeoutMs, keepEnv, process.platform !== "win32");
+  let leftovers: string | undefined;
+  try {
+    if (child.pid !== undefined) await guard.attach(child.pid);
+    child.stdin.end(stdin);
+    await exited;
+  } finally {
+    child.kill();
+    // A guard that fails here must not throw away what the agent finished.
+    leftovers = await guard.stop().then(
+      (stopped) => (stopped ? "the agent had left programs running" : undefined),
+      (e: Error) => e.message,
+    );
+  }
+  // Not before the guard has stopped: a leftover program can hold the output open.
+  return { ...(await closed), ...(leftovers !== undefined && { leftovers }) };
+}
+
+function start(cmd: string, args: string[], cwd: string, timeoutMs: number, keepEnv: string[], detached = false) {
+  const child = spawn(cmd, args, {
+    cwd,
+    env: agentEnv(process.env, keepEnv),
+    stdio: ["pipe", "pipe", "pipe"],
+    detached,
+  });
+  // Prompt goes in on stdin: no shell quoting, no command-line length limit.
+  // A command that exits before reading it is reported by its exit code.
+  child.stdin.on("error", () => {});
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (d) => (stdout += d));
+  child.stderr.on("data", (d) => (stderr += d));
+  const timer = setTimeout(() => child.kill(), timeoutMs);
+  const exited = new Promise<void>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("exit", () => resolve());
+  });
+  const closed = new Promise<ExecResult>((resolve, reject) => {
     child.on("error", reject);
     child.on("close", (code) => {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
     });
   });
+  // Each caller awaits one of them first; the other must not count as unhandled.
+  exited.catch(() => {});
+  closed.catch(() => {});
+  return { child, exited, closed };
 }
