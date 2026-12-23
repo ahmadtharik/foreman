@@ -70,3 +70,9 @@ Stop rules in CLAUDE.md keep it from eating plan usage: a round cap, early stops
 The repo is public, so anyone can comment on a ticket. Board state (claims, rounds, failed runs, a recorded pass) and the reviewer's evidence are read only from comments written by the token's own GitHub login, looked up once with `GET /user`. Before this, a hidden `<!-- foreman ... -->` marker from any account could record a pass and get a ticket merged with no review (finding R1 of the December codebase review).
 
 The token belongs to Ahmad's account, so his own hand-written comments still count. It must be a user token (a fine-grained personal access token): a GitHub App installation token cannot call `GET /user`, and the runner would stop at its first board read. The builder skill still reads review reports from the issue with its own API call; that is finding R17, left for spec 007.
+
+## 2026-12-23: Whatever an agent leaves running is stopped
+
+An agent may start a server and forget it, which blocks the next agent's port and keeps the worktree from being deleted. Telling agents in the skills to clean up would work only when they remember.
+
+Searching for leftovers by parent process fails when the program that started them has already exited, which is what happened. On Windows the runner uses a job instead: every program an agent starts belongs to it, and stopping the job stops them all. Node cannot create a job, so a small PowerShell script does it. If the script cannot start, the run fails with an error and does not go ahead unguarded.
