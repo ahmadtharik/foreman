@@ -10,8 +10,8 @@ export interface ClaudeCodeOptions {
   /** Env vars to keep even though they look secret (e.g. a scoped repo token). */
   keepEnv?: string[];
   timeoutMs: number;
-  /** Called when the agent finished but had left programs running. They are stopped by then. */
-  onLeftovers: (ticket: number) => void;
+  /** Called when the agent finished but had left programs running, or the guard failed. They are stopped by then. */
+  onLeftovers: (ticket: number, reason: string) => void;
 }
 
 /**
@@ -38,7 +38,7 @@ export class ClaudeCodeAgent implements AgentAdapter {
     ];
 
     const { code, stdout, stderr, leftovers } = await execGuarded("claude", args, input.workdir, this.opts.timeoutMs, this.opts.keepEnv, prompt);
-    if (leftovers) this.opts.onLeftovers(input.ticket.number);
+    if (leftovers) this.opts.onLeftovers(input.ticket.number, leftovers);
     return toOutcome(code, stdout, stderr);
   }
 }
@@ -172,29 +172,34 @@ export async function execGuarded(
   timeoutMs: number,
   keepEnv: string[] = [],
   stdin = "",
-): Promise<ExecResult & { leftovers: boolean }> {
-  const guard = await startGuard();
-  const { child, exited, closed } = start(cmd, args, cwd, timeoutMs, keepEnv);
-  let leftovers = false;
+  makeGuard = startGuard,
+): Promise<ExecResult & { leftovers?: string }> {
+  const guard = await makeGuard();
+  // Outside Windows the guard needs the command to lead its own process group.
+  const { child, exited, closed } = start(cmd, args, cwd, timeoutMs, keepEnv, process.platform !== "win32");
+  let leftovers: string | undefined;
   try {
     if (child.pid !== undefined) await guard.attach(child.pid);
     child.stdin.end(stdin);
     await exited;
   } finally {
     child.kill();
-    leftovers = await guard.stop();
+    // A guard that fails here must not throw away what the agent finished.
+    leftovers = await guard.stop().then(
+      (stopped) => (stopped ? "the agent had left programs running" : undefined),
+      (e: Error) => e.message,
+    );
   }
   // Not before the guard has stopped: a leftover program can hold the output open.
-  return { ...(await closed), leftovers };
+  return { ...(await closed), ...(leftovers !== undefined && { leftovers }) };
 }
 
-function start(cmd: string, args: string[], cwd: string, timeoutMs: number, keepEnv: string[]) {
+function start(cmd: string, args: string[], cwd: string, timeoutMs: number, keepEnv: string[], detached = false) {
   const child = spawn(cmd, args, {
     cwd,
     env: agentEnv(process.env, keepEnv),
     stdio: ["pipe", "pipe", "pipe"],
-    // Its own process group, which the guard needs outside Windows.
-    detached: process.platform !== "win32",
+    detached,
   });
   // Prompt goes in on stdin: no shell quoting, no command-line length limit.
   // A command that exits before reading it is reported by its exit code.

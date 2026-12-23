@@ -48,7 +48,7 @@ const agent = (tools: string[]) =>
     new ClaudeCodeAgent({
       allowedTools: tools,
       timeoutMs: settings.agentTimeoutMin * 60_000,
-      onLeftovers: (ticket) => log(ticket, "stop leftovers", "the agent had left programs running"),
+      onLeftovers: (ticket, reason) => log(ticket, "stop leftovers", reason),
     }),
     { dir: path.resolve("runs/transcripts"), secrets, log },
   );

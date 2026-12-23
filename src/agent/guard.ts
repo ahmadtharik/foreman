@@ -2,6 +2,9 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+/** How long the guard may take to answer. Its own waits add up to 12 seconds. */
+const ANSWER_MS = 30_000;
+
 /** Stops whatever an agent leaves running, such as a test server, even when the program that started it is gone. */
 export interface Guard {
   /** Call before the agent can start anything. What it starts from then on is covered. */
@@ -25,8 +28,11 @@ async function windowsGuard(): Promise<Guard> {
   child.stdin.on("error", () => {});
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const expect = async (word: string): Promise<string> => {
+    const timer = setTimeout(() => child.kill(), ANSWER_MS);
     const { value } = await lines.next();
+    clearTimeout(timer);
     if (typeof value === "string" && value.startsWith(word)) return value.slice(word.length);
+    // Ending the guard closes the job, which stops everything in it.
     child.kill();
     throw new Error(`agent guard failed before "${word.trim()}": ${stderr.trim() || "no output"}`);
   };
@@ -34,9 +40,9 @@ async function windowsGuard(): Promise<Guard> {
   let attached = false;
   return {
     async attach(pid) {
-      attached = true;
       child.stdin.write(`${pid}\n`);
       await expect("attached");
+      attached = true;
     },
     async stop() {
       child.stdin.end();

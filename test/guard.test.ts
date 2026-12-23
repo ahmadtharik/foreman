@@ -8,6 +8,7 @@ const node = (code: string, timeoutMs = 60_000, stdin?: string) =>
 // Prints the pid of a program that outlives the one that started it and holds its output open.
 // On Windows, Node stops a child that is not detached. Elsewhere, detached would leave the process group.
 const LEAVE_ONE = `
+  require("node:fs").readFileSync(0); // the guard is on once stdin ends
   const child = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"],
     { detached: process.platform === "win32", stdio: "inherit" });
   child.unref();
@@ -29,7 +30,7 @@ async function gone(pid: number): Promise<boolean> {
 test("guard: a program left running is stopped and reported, and the output is kept", async () => {
   const r = await node(`${LEAVE_ONE} process.exitCode = 3;`);
   assert.equal(r.code, 3);
-  assert.equal(r.leftovers, true);
+  assert.equal(r.leftovers, "the agent had left programs running");
   assert.ok(await gone(Number(r.stdout)), `pid ${r.stdout.trim()} is still running`);
 });
 
@@ -41,7 +42,13 @@ test("guard: a timeout stops the command and what it started", async () => {
 
 test("guard: a clean run gets its prompt and reports nothing left", async () => {
   const r = await node(`process.stdin.pipe(process.stdout);`, 60_000, "the prompt");
-  assert.deepEqual(r, { code: 0, stdout: "the prompt", stderr: "", leftovers: false });
+  assert.deepEqual(r, { code: 0, stdout: "the prompt", stderr: "" });
+});
+
+test("guard: a guard that fails at the end is reported, and the result is kept", async () => {
+  const broken = async () => ({ attach: async () => {}, stop: () => Promise.reject(new Error("guard broke")) });
+  const r = await execGuarded(process.execPath, ["-e", "console.log(1)"], process.cwd(), 60_000, [], "", broken);
+  assert.deepEqual(r, { code: 0, stdout: "1\n", stderr: "", leftovers: "guard broke" });
 });
 
 test("guard: a command that cannot start rejects", async () => {
